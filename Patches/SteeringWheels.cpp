@@ -70,6 +70,7 @@ namespace SteeringWheels
 	const float DEFAULT_COCKPIT_MESH_SCALE = 0.7f;
 	float cockpitMeshScale = DEFAULT_COCKPIT_MESH_SCALE;
 	bool externalLcd = false;				// LCD on the viewed car's external wheel, flat or 3D
+	bool useCockpitDash = false;			// [ExternalSteeringWheels] UseCockpitDash: the car's cockpit dash with its 3D external wheel
 	bool advancedCarShader = false;			// [CockpitSteeringWheels] AdvancedCarShader: unlit objects on the advanced car shader, lit ones and the LCD on the cockpit shader
 	bool advancedCarShaderPatched = false;
 	bool glovesPosition = false;			// per-car glove and wrist offsets on the external wheels, flat or 3D
@@ -85,6 +86,7 @@ namespace SteeringWheels
 	float lcdTextSurface[3] = {};			// world point on the LCD surface, slightly towards the driver
 	BYTE* lcdTextSurfaceMesh = NULL;		// mesh it was taken from, NULL for a flat wheel
 	vector<BYTE*> lcdTextDepthLogged;
+	vector<BYTE*> lcdTextSurfaceLogged;		// meshes whose external LCD text surface was logged
 	AssetSettings lcdSettings = { "CockpitLCD", "Cockpit LCD", "{teamname}\\{language}.pos", "{teamname}_car{car}\\{language}.pos", false, false, true, "", false };
 	bool lcdPerWheel = false;
 	bool alwaysShowLcd = false;
@@ -217,6 +219,13 @@ namespace SteeringWheels
 	DWORD vduLiveViewActive = 0x00a53ad0;		// dword, the LCD is filled from g_viewedCar instead
 	DWORD lcdForceRefresh = 0x00893cfa;			// byte, every LCD field is rewritten
 	DWORD tweakerSteerPosTable = 0x4005df64;	// GP4Tweak.dll, x, y, z of the flat external wheel per driver, used by its SteerPos patch instead of the team offsets
+	DWORD cockpitMeshOffsets = 0x00a4a1ec;		// g_cockpitMeshOffsets: dash x, y, z, wheel x, y, z (with GP4 Tweaker: the viewed car's only)
+	DWORD cockpitMeshOffsetsGuard = 0x00a4a204;	// bit 0 once GP4 has set them
+	DWORD tweakerCptSteerPosTable = 0x4005e594;	// GP4Tweak.dll, absolute cockpit wheel x, y, z per driver, 22 entries
+	DWORD tweakerCptDashPosTable = 0x4005e69c;	// GP4Tweak.dll, absolute cockpit dash x, y, z per driver, 22 entries
+	DWORD tweakerCptPosOff = 0x400284cc;		// non-zero: Tweaker writes GP4's offsets instead
+	DWORD tweakerCptPosHook = 0x0046fdee;		// Tweaker's patch of the offsets' initialisation in SetMeshTransforms
+	BYTE cockpitMeshOffsetsInitBytes[] = { 0xc7, 0x05, 0xf0, 0xa1, 0xa4, 0x00 };	// GP4's mov [dash y], ...
 
 	// Function Addresses
 	DWORD InitCarSteeringWheels = 0x0048b2c0;
@@ -414,6 +423,8 @@ namespace SteeringWheels
 	const int RIGHT_GLOVE_VERTICES[] = { 16, 17, 18, 19, 24, 25 };
 
 	const int TWEAKER_STEER_POS_DRIVERS = 22;	// Tweaker caps the driver index (low 6 bits) at 21
+	const int TWEAKER_CPT_POS_DRIVERS = 22;		// CptSteerPos and CptDashPos: Tweaker uses entry 0 for a driver index past them
+	const float GP4_COCKPIT_MESH_OFFSETS[6] = { -0.006f, 0.05f, -0.005f, -0.006f, 0.03f, -0.45f };	// SetMeshTransforms' dash, wheel
 
 	const DWORD DEVICE_MANAGER = 0x04;
 	const DWORD DEVICE_D3D_DEVICE = 0x08;
@@ -677,6 +688,8 @@ namespace SteeringWheels
 	D3DMATRIX externalLightMapMatrix = {};
 	float (*tweakerSteerPos)[3] = NULL;	// set on the first draw when Tweaker's SteerPos is enabled, Tweaker loads after ApplyPatches
 	bool tweakerSteerPosChecked = false;
+	bool tweakerCptPos = false;			// Tweaker's CptSteerPos / CptDashPos place the cockpit meshes, checked on the first dash draw
+	bool tweakerCptPosChecked = false;
 	map<BYTE*, ExternalWheelObjects> externalWheelObjects;	// per cockpit wheel mesh
 	vector<BYTE*> drawnMeshes;			// meshes whose objects were changed by the current external draw
 	int numDynamicData = 0;				// read from GP4's code by readDynamicDataCount(), 0 = no gears and flags
@@ -1032,6 +1045,7 @@ namespace SteeringWheels
 
 	int drawCockpitMeshWheels(BYTE* device, int skipCar);
 	void drawFlatWheelLcd(BYTE* device, int skipCar);
+	BYTE* externalWheelMesh(BYTE* cockpit, int carIndex);
 	void updateCarDynamicData();
 
 	bool isFrameMeshCar(BYTE* car)
@@ -2337,6 +2351,14 @@ namespace SteeringWheels
 			CockpitSetMeshTransformsFunc(cockpit, cockpit + COCKPIT_ROTATION_MATRIX, cockpit + COCKPIT_WORLD_MATRIX);
 			field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = wheelMesh;
 		}
+		else if (custom)
+		{
+			// No LCD object and no AlwaysShow: GP4 still draws the text on the default wheel, whose matrix the external pass may have left
+			// in front of the camera. A zero matrix collapses the text to a point
+			D3DMATRIX hidden = {};
+
+			MeshSetTransformFunc(lcdMesh, &hidden, -1);
+		}
 
 		if (layout != NULL)
 		{
@@ -2409,8 +2431,26 @@ namespace SteeringWheels
 
 	const ExternalWheelObjects& findExternalWheelObjects(BYTE* mesh);
 
-	// Object-to-world matrix, object-space bounding box and radius of a mesh object, as CGP4MeshObject::ExtendBounds? reaches them
-	bool objectBounds(BYTE* mesh, int objectIndex, D3DMATRIX& world, const float*& minCorner, const float*& maxCorner, float& radius)
+	const float MAX_OBJECT_BOUNDS = 1.0e6f;		// past this a corner is GP4's initial box of an object without faces
+	const DWORD OBJECT_BOUNDS_CENTRE = 0x08;	// centre_0x8, in the frame the object is drawn in (GetWorldBoundingSphere? transforms it by that matrix alone)
+	const float BOX_FRAME_TOLERANCE = 0.0005f;	// mesh units, or 5% of the radius: the box centre matching GP4's centre in the object's frame
+
+	// Which frame the corners of an object's box are in: with useParentMatrix, the object's own (default wheel) or already the mesh's,
+	// possibly mirrored (some custom wheels); without it, the object's own world matrix as before
+	enum BoxFrame { BOX_OWN_MATRIX, BOX_OBJECT_FRAME, BOX_MESH_FRAME };
+
+	// What objectFacePoint needs besides the box: the matrix the object is drawn with, its transform from the mesh file and GP4's centre
+	struct ObjectFrame
+	{
+		bool parentMatrix;
+		D3DMATRIX drawMatrix;
+		D3DMATRIX fileMatrix;
+		float centre[3];
+	};
+
+	// Object-to-world matrix, object-space bounding box and radius of a mesh object, as CGP4MeshObject::ExtendBounds? reaches them.
+	// The corners are sorted per axis: a mirrored object can have them swapped in the file
+	bool objectBounds(BYTE* mesh, int objectIndex, D3DMATRIX& world, float minCorner[3], float maxCorner[3], float& radius, ObjectFrame* frame = NULL)
 	{
 		BYTE* objects = field<BYTE*>(mesh, MESH_OBJECTS);
 
@@ -2446,40 +2486,102 @@ namespace SteeringWheels
 		const D3DMATRIX& drawMatrix = field<D3DMATRIX>(field<BYTE*>(matrixData, OBJECT_DATA_TRANSFORMS), matrixIndex * OBJECT_TRANSFORM_SIZE + OBJECT_TRANSFORM_MATRIX);
 		const D3DMATRIX& fileMatrix = field<D3DMATRIX>(field<BYTE*>(data, OBJECT_DATA_INFO), index * OBJECT_INFO_SIZE + OBJECT_INFO_MATRIX);
 
+		const float* first = reinterpret_cast<const float*>(bounds + OBJECT_BOUNDS_MIN);
+		const float* second = reinterpret_cast<const float*>(bounds + OBJECT_BOUNDS_MAX);
+
 		world = parentMatrix ? matrixMultiply(fileMatrix, drawMatrix) : drawMatrix;
-		minCorner = reinterpret_cast<const float*>(bounds + OBJECT_BOUNDS_MIN);
-		maxCorner = reinterpret_cast<const float*>(bounds + OBJECT_BOUNDS_MAX);
 		radius = field<float>(bounds, OBJECT_BOUNDS_RADIUS);
 
-		// An object without faces keeps its initial, inverted box
-		return minCorner[0] <= maxCorner[0] && minCorner[1] <= maxCorner[1] && minCorner[2] <= maxCorner[2];
+		if (frame != NULL)
+		{
+			frame->parentMatrix = parentMatrix;
+			frame->drawMatrix = drawMatrix;
+			frame->fileMatrix = fileMatrix;
+			memcpy(frame->centre, bounds + OBJECT_BOUNDS_CENTRE, sizeof(frame->centre));
+		}
+
+		for (int i = 0; i < 3; i++)
+		{
+			// An object without faces keeps its initial box, out of range or not a number
+			if (!(fabsf(first[i]) < MAX_OBJECT_BOUNDS) || !(fabsf(second[i]) < MAX_OBJECT_BOUNDS))
+			{
+				return false;
+			}
+
+			minCorner[i] = min(first[i], second[i]);
+			maxCorner[i] = max(first[i], second[i]);
+		}
+
+		return radius > 0.0f;
 	}
 
 	// World point at the centre of the object's bounding box face towards the driver (back, in world space)
-	bool objectFacePoint(BYTE* mesh, int objectIndex, const float back[3], float point[3])
+	bool objectFacePoint(BYTE* mesh, int objectIndex, const float back[3], float point[3], BoxFrame* boxFrame = NULL)
 	{
 		D3DMATRIX world;
-		const float* minCorner;
-		const float* maxCorner;
+		float minCorner[3];
+		float maxCorner[3];
 		float radius;
+		ObjectFrame frame;
 
-		if (!objectBounds(mesh, objectIndex, world, minCorner, maxCorner, radius))
+		if (!objectBounds(mesh, objectIndex, world, minCorner, maxCorner, radius, &frame))
 		{
 			return false;
 		}
 
-		float x = (minCorner[0] + maxCorner[0]) * 0.5f;
-		float y = (minCorner[1] + maxCorner[1]) * 0.5f;
-		float z = world._31 * back[0] + world._32 * back[1] + world._33 * back[2] > 0.0f ? maxCorner[2] : minCorner[2];
+		float boxCentre[3];
 
-		matrixTransformPoint(world, x, y, z, point);
+		for (int i = 0; i < 3; i++)
+		{
+			boxCentre[i] = (minCorner[i] + maxCorner[i]) * 0.5f;
+		}
+
+		if (!frame.parentMatrix)
+		{
+			float z = world._31 * back[0] + world._32 * back[1] + world._33 * back[2] > 0.0f ? maxCorner[2] : minCorner[2];
+
+			matrixTransformPoint(world, boxCentre[0], boxCentre[1], z, point);
+
+			if (boxFrame != NULL)
+			{
+				*boxFrame = BOX_OWN_MATRIX;
+			}
+
+			return true;
+		}
+
+		// With the parent's matrix GP4's centre is in the mesh's frame. The corners are in the object's frame when their centre is GP4's
+		// centre taken back into it, else already in the mesh's, where some wheels have them mirrored: only their extent is used then
+		float localCentre[3];
+
+		matrixTransformPoint(matrixInverseAffine(frame.fileMatrix), frame.centre[0], frame.centre[1], frame.centre[2], localCentre);
+
+		float dx = boxCentre[0] - localCentre[0];
+		float dy = boxCentre[1] - localCentre[1];
+		float dz = boxCentre[2] - localCentre[2];
+		bool objectFrame = sqrtf(dx * dx + dy * dy + dz * dz) < max(BOX_FRAME_TOLERANCE, radius * 0.05f);
+
+		float hx = (maxCorner[0] - minCorner[0]) * 0.5f;
+		float hy = (maxCorner[1] - minCorner[1]) * 0.5f;
+		float hz = (maxCorner[2] - minCorner[2]) * 0.5f;
+
+		// Half the depth of the box along the mesh's z: rotated by the file transform when the corners are in the object's frame
+		float depth = objectFrame ? fabsf(frame.fileMatrix._13) * hx + fabsf(frame.fileMatrix._23) * hy + fabsf(frame.fileMatrix._33) * hz : hz;
+		bool zTowardsDriver = frame.drawMatrix._31 * back[0] + frame.drawMatrix._32 * back[1] + frame.drawMatrix._33 * back[2] > 0.0f;
+
+		matrixTransformPoint(frame.drawMatrix, frame.centre[0], frame.centre[1], frame.centre[2] + (zTowardsDriver ? depth : -depth), point);
+
+		if (boxFrame != NULL)
+		{
+			*boxFrame = objectFrame ? BOX_OBJECT_FRAME : BOX_MESH_FRAME;
+		}
 
 		return true;
 	}
 
-	// The face towards the driver of the LCD object, or of the part of it closest to the driver when the mesh splits it
-	// into LCD, LCD[0], LCD[1]...: object names compare without case, as GetObjectIndexByName does
-	bool lcdFacePoint(BYTE* mesh, const float back[3], float point[3])
+	// The face towards the driver of the frontmost object of the mesh: only its LCD objects (LCD, LCD[0], LCD[1]..., names compared
+	// without case, as GetObjectIndexByName does) or all of them
+	bool frontFacePoint(BYTE* mesh, const float back[3], bool lcdOnly, float point[3], BoxFrame* boxFrame = NULL)
 	{
 		BYTE* objects = field<BYTE*>(mesh, MESH_OBJECTS);
 		DWORD numObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
@@ -2488,14 +2590,15 @@ namespace SteeringWheels
 
 		for (DWORD objectIndex = 0; objects != NULL && numObjects <= MAX_MESH_OBJECTS && objectIndex < numObjects; objectIndex++)
 		{
-			if (!isLcdObjectName(meshObjectName(mesh, (int)objectIndex)))
+			if (lcdOnly && !isLcdObjectName(meshObjectName(mesh, (int)objectIndex)))
 			{
 				continue;
 			}
 
 			float face[3];
+			BoxFrame faceFrame;
 
-			if (objectFacePoint(mesh, (int)objectIndex, back, face))
+			if (objectFacePoint(mesh, (int)objectIndex, back, face, &faceFrame))
 			{
 				float towardsDriver = face[0] * back[0] + face[1] * back[1] + face[2] * back[2];
 
@@ -2504,6 +2607,11 @@ namespace SteeringWheels
 					memcpy(point, face, sizeof(face));
 					closest = towardsDriver;
 					found = true;
+
+					if (boxFrame != NULL)
+					{
+						*boxFrame = faceFrame;
+					}
 				}
 			}
 		}
@@ -2519,8 +2627,8 @@ namespace SteeringWheels
 		for (int objectIndex : objectIndices)
 		{
 			D3DMATRIX world;
-			const float* minCorner;
-			const float* maxCorner;
+			float minCorner[3];
+			float maxCorner[3];
 			float radius;
 
 			if (objectBounds(mesh, objectIndex, world, minCorner, maxCorner, radius) && radius > largestRadius)
@@ -2553,6 +2661,25 @@ namespace SteeringWheels
 		}
 
 		return mainObject;
+	}
+
+	enum LcdTextSurface { LCD_SURFACE_NONE, LCD_SURFACE_LCD, LCD_SURFACE_MAIN, LCD_SURFACE_MESH };
+
+	// Where the text of a 3D wheel lies: its LCD object, else (or with AlwaysShow) the wheel body, else the frontmost object of the mesh,
+	// so the text is depth-tested whenever the mesh has one usable object
+	LcdTextSurface lcdSurfacePoint(BYTE* mesh, bool hasLcd, const float back[3], float point[3], BoxFrame& boxFrame)
+	{
+		if (hasLcd && frontFacePoint(mesh, back, true, point, &boxFrame))
+		{
+			return LCD_SURFACE_LCD;
+		}
+
+		if (objectFacePoint(mesh, mainWheelObject(mesh), back, point, &boxFrame))
+		{
+			return LCD_SURFACE_MAIN;
+		}
+
+		return frontFacePoint(mesh, back, false, point, &boxFrame) ? LCD_SURFACE_MESH : LCD_SURFACE_NONE;
 	}
 
 	// Replaces CGP4LCD::Draw's FlushAllTextBatches?: GP4 draws the text on the origin plane of the mesh, which can be behind the screen.
@@ -2609,8 +2736,11 @@ namespace SteeringWheels
 
 		if (mesh == NULL || GetObjectIndexByNameFunc(mesh, "LCD") == 0xffffffff)
 		{
-			// Flat wheels have no LCD object: always the default wheel's. 3D wheels without one only with AlwaysShow
-			if ((mesh != NULL && !alwaysShowLcd) || lcdMesh == mesh || GetObjectIndexByNameFunc(lcdMesh, "LCD") == 0xffffffff)
+			// Flat wheels follow the car's cockpit wheel, 3D wheels without an LCD object show it only with AlwaysShow
+			BYTE* cockpitWheel = mesh == NULL ? externalWheelMesh(cockpit, carIndex) : mesh;
+			bool wheelHasLcd = cockpitWheel == NULL || GetObjectIndexByNameFunc(cockpitWheel, "LCD") != 0xffffffff;
+
+			if ((!wheelHasLcd && !alwaysShowLcd) || lcdMesh == mesh || GetObjectIndexByNameFunc(lcdMesh, "LCD") == 0xffffffff)
 			{
 				return;
 			}
@@ -2644,7 +2774,20 @@ namespace SteeringWheels
 			}
 			else
 			{
-				lcdTextSurfaceSet = textMesh == mesh ? lcdFacePoint(mesh, back, lcdTextSurface) : objectFacePoint(mesh, mainWheelObject(mesh), back, lcdTextSurface);
+				BoxFrame boxFrame = BOX_OWN_MATRIX;
+				LcdTextSurface surface = lcdSurfacePoint(mesh, textMesh == mesh, back, lcdTextSurface, boxFrame);
+
+				lcdTextSurfaceSet = surface != LCD_SURFACE_NONE;
+
+				if (lcdTextSurfaceSet && find(lcdTextSurfaceLogged.begin(), lcdTextSurfaceLogged.end(), mesh) == lcdTextSurfaceLogged.end())
+				{
+					lcdTextSurfaceLogged.push_back(mesh);
+
+					const char* surfaceNames[] = { "", "the LCD object", "the main object", "the whole mesh" };
+					const char* frameNames[] = { "object matrix", "box in object frame", "box in mesh frame" };
+
+					OutputGP4PPDebugString("Steering Wheels: external LCD text on " + string(surfaceNames[surface]) + " (" + frameNames[boxFrame] + ") [" + string(reinterpret_cast<char*>(mesh + MESH_FILE_NAME)) + "]");
+				}
 			}
 
 			for (int i = 0; lcdTextSurfaceSet && length > 0.0f && i < 3; i++)
@@ -2787,18 +2930,24 @@ namespace SteeringWheels
 		return true;
 	}
 
-	D3DMATRIX externalWheelMatrix(BYTE* car, int team, bool flat = false)
+	// Same offsets the flat wheel gets: GP4 Tweaker's per-car SteerPos when enabled, GP4's team offsets otherwise
+	void externalWheelOffsets(BYTE* car, int team, float& offsetX, float& offsetY, float& offsetZ)
 	{
-		// The mesh origin is the rotation point: placed at the centre of the flat wheel, turned and tilted like in the cockpit
-		float offsetX = 0.0f;
-		float offsetY, offsetZ;
+		offsetX = 0.0f;
 
-		// Same offsets the flat wheel gets: GP4 Tweaker's per-car SteerPos when enabled, GP4's team offsets otherwise
 		if (!tweakerSteerPosition(car, offsetX, offsetY, offsetZ))
 		{
 			offsetY = MemUtils::addressToValue<float>(stWheelTeamOffsets + team * 8);
 			offsetZ = MemUtils::addressToValue<float>(stWheelTeamOffsets + team * 8 + 4);
 		}
+	}
+
+	D3DMATRIX externalWheelMatrix(BYTE* car, int team, bool flat = false)
+	{
+		// The mesh origin is the rotation point: placed at the centre of the flat wheel, turned and tilted like in the cockpit
+		float offsetX, offsetY, offsetZ;
+
+		externalWheelOffsets(car, team, offsetX, offsetY, offsetZ);
 
 		float wheelY = MemUtils::addressToValue<float>(stWheelY);
 		float wheelZ = MemUtils::addressToValue<float>(stWheelZ);
@@ -2816,6 +2965,60 @@ namespace SteeringWheels
 
 		D3DMATRIX world = matrixMultiply(matrixScaling(cockpitMeshScale), matrixRotationZ(externalWheelAngle(car)));
 		world = matrixMultiply(world, matrixRotationX(tilt));
+		world = matrixMultiply(world, matrixTranslation(offsetX, offsetY + wheelY, offsetZ + wheelZ));
+
+		return matrixMultiply(world, field<D3DMATRIX>(car, CAR_MATRIX));
+	}
+
+	// Dash and wheel offsets of CGP4Cockpit::SetMeshTransforms for a car, what it would get in the cockpit: GP4 Tweaker's absolute
+	// CptDashPos / CptSteerPos per driver when its patch is in, as g_cockpitMeshOffsets only holds the viewed car's then; GP4's otherwise
+	void cockpitMeshOffsetsFor(BYTE* car, float offsets[6])
+	{
+		if (!tweakerCptPosChecked)
+		{
+			tweakerCptPosChecked = true;
+
+			Tweaker* tweaker = Tweaker::getInstance();
+
+			tweakerCptPos = tweaker != NULL && tweaker->isEnabled() && (tweaker->getTweakState("CptSteerPos") || tweaker->getTweakState("CptDashPos"))
+				&& memcmp(MemUtils::addressToPtr<BYTE>(tweakerCptPosHook), cockpitMeshOffsetsInitBytes, sizeof(cockpitMeshOffsetsInitBytes)) != 0;
+
+			OutputGP4PPDebugString("Steering Wheels: GP4 Tweaker CptSteerPos/CptDashPos " + string(tweakerCptPos ? "enabled, used for the external cockpit dashes" : "not enabled"));
+		}
+
+		const float* gp4Offsets = (MemUtils::addressToValue<BYTE>(cockpitMeshOffsetsGuard) & 1) != 0 && !tweakerCptPos
+			? MemUtils::addressToPtr<float>(cockpitMeshOffsets) : GP4_COCKPIT_MESH_OFFSETS;
+
+		memcpy(offsets, gp4Offsets, 6 * sizeof(float));
+
+		// Tweaker's off state writes GP4's offsets, its driver lookup uses entry 0 past the table
+		if (tweakerCptPos && MemUtils::addressToValue<DWORD>(tweakerCptPosOff) == 0)
+		{
+			DWORD driver = field<DWORD>(car, CAR_DRIVER_INDEX) & 0x3f;
+
+			if (driver >= TWEAKER_CPT_POS_DRIVERS)
+			{
+				driver = 0;
+			}
+
+			memcpy(offsets, MemUtils::addressToPtr<float>(tweakerCptDashPosTable + driver * 12), 3 * sizeof(float));
+			memcpy(offsets + 3, MemUtils::addressToPtr<float>(tweakerCptSteerPosTable + driver * 12), 3 * sizeof(float));
+		}
+	}
+
+	// The dash at the car's own cockpit offset from its 3D external wheel, scaled with it: not tilted or turned, as in the cockpit
+	D3DMATRIX externalDashMatrix(BYTE* car, int team)
+	{
+		float offsets[6];
+		float offsetX, offsetY, offsetZ;
+
+		cockpitMeshOffsetsFor(car, offsets);
+		externalWheelOffsets(car, team, offsetX, offsetY, offsetZ);
+
+		float wheelY = MemUtils::addressToValue<float>(stWheelY);
+		float wheelZ = MemUtils::addressToValue<float>(stWheelZ);
+
+		D3DMATRIX world = matrixMultiply(matrixTranslation(offsets[0] - offsets[3], offsets[1] - offsets[4], offsets[2] - offsets[5]), matrixScaling(cockpitMeshScale));
 		world = matrixMultiply(world, matrixTranslation(offsetX, offsetY + wheelY, offsetZ + wheelZ));
 
 		return matrixMultiply(world, field<D3DMATRIX>(car, CAR_MATRIX));
@@ -2884,6 +3087,24 @@ namespace SteeringWheels
 
 		// Cockpit patch not active, only the default wheel
 		return field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH);
+	}
+
+	BYTE* externalDashMesh(BYTE* cockpit, int carIndex)
+	{
+		// The car's own cockpit dash, as externalWheelMesh picks the wheel
+		if (cockpit == NULL)
+		{
+			return NULL;
+		}
+
+		if (cockpit == cockpitObject && vanillaDashMesh != NULL)
+		{
+			int set = carCockpitSet[carIndex];
+
+			return set == VANILLA ? vanillaDashMesh : dashMeshOf(cockpitSets[set].dash);
+		}
+
+		return field<BYTE*>(cockpit, COCKPIT_DASH_MESH);
 	}
 
 	int findObject(BYTE* mesh, int cockpitObject)
@@ -3599,6 +3820,36 @@ namespace SteeringWheels
 		}
 	}
 
+	// UseCockpitDash, for the fit: the whole dash, no track shadow, the cockpit's object states left as they were
+	void drawExternalDash(BYTE* device, BYTE* shader, BYTE* mesh, const D3DMATRIX& world)
+	{
+		DWORD numObjects = mesh != NULL ? field<DWORD>(mesh, MESH_NUM_OBJECTS) : 0;
+
+		if (mesh == NULL || field<BYTE*>(mesh, MESH_OBJECTS) == NULL || numObjects == 0 || numObjects > MAX_MESH_OBJECTS)
+		{
+			return;
+		}
+
+		vector<bool> drawn(numObjects);
+
+		for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
+		{
+			drawn[objectIndex] = objectDrawn(mesh, (int)objectIndex);
+			SetObjectVisibleFunc(mesh, 1, (int)objectIndex);
+		}
+
+		MeshSetTransformFunc(mesh, &world, -1);
+		MeshUpdateTransformsFunc(mesh, -1, 0);
+
+		field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
+		drawWheelMesh(device, mesh);
+
+		for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
+		{
+			SetObjectVisibleFunc(mesh, drawn[objectIndex] ? 1 : 0, (int)objectIndex);
+		}
+	}
+
 	int drawCockpitMeshWheels(BYTE* device, int skipCar)
 	{
 		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(cockpitPointer);
@@ -3748,6 +3999,11 @@ namespace SteeringWheels
 				drawWheelMesh(device, mesh);
 
 				showLcdObjects(mesh, wheelObjects, false);
+			}
+
+			if (useCockpitDash)
+			{
+				drawExternalDash(device, shader, externalDashMesh(cockpit, carIndex), externalDashMatrix(car, team));
 			}
 
 			// Only the viewed car's wheel, and not in the cockpit, where GP4 draws the LCD itself
@@ -3938,6 +4194,15 @@ namespace SteeringWheels
 		catch (exception ex) {}
 
 		OutputGP4PPDebugString("ShowLCD " + externalSettings.name + ": " + (externalLcd ? "Enabled" : "Disabled"));
+
+		// Drawn with the 3D external wheels only
+		try
+		{
+			useCockpitDash = useCockpitMesh && iniSettings[externalSettings.section]["UseCockpitDash"].getAs<bool>();
+		}
+		catch (exception ex) {}
+
+		OutputGP4PPDebugString("UseCockpitDash " + externalSettings.name + ": " + (useCockpitDash ? "Enabled" : "Disabled"));
 
 		try
 		{

@@ -102,7 +102,7 @@ Scale of the 3D external steering wheels, applied to the whole mesh around its r
 
 When enabled, the LCD text is also shown on the external steering wheel of the car being viewed, from any external camera, TV camera or replay. It shows what the car's LCD would show in the cockpit view. Only the viewed car's steering wheel shows it. The [CockpitLCD](#CockpitLCD) settings apply: positions, font, colour and scale, per car included. While the player's car is in the pits and its LCD is shown this way, the pit menu can be navigated from that camera with the same controls as in the cockpit view.
 
-With `UseCockpitMesh` enabled, the text is shown on the 3D steering wheel when its mesh has an `LCD` object or when [AlwaysShow](#AlwaysShow) is enabled. On the flat steering wheels, the text is placed with the `LCD` object of the default `cockpit_wheel.gp4`, scaled by [CockpitMeshScale](#CockpitMeshScale); per-team or per-car `.pos` files can line it up with the screen on custom steering wheel textures.
+With `UseCockpitMesh` enabled, the text is shown on the 3D steering wheel when its mesh has an `LCD` object or when [AlwaysShow](#AlwaysShow) is enabled. On the flat steering wheels, the text is placed with the `LCD` object of the default `cockpit_wheel.gp4`, scaled by [CockpitMeshScale](#CockpitMeshScale); per-team or per-car `.pos` files can line it up with the screen on custom steering wheel textures. The text is shown on a flat steering wheel when the car's cockpit steering wheel has an `LCD` object, or when [AlwaysShow](#AlwaysShow) is enabled.
 
 ### GlovesPosition and GlovesIni
 
@@ -180,7 +180,7 @@ The files are read once per session, the first time the LCD is drawn. The log li
 
 ### AlwaysShow
 
-When enabled, the LCD is also shown on cockpit steering wheels that have no `LCD` object, in the same place as on the default steering wheel. When disabled (default), the LCD is only shown on steering wheels that have an `LCD` object.
+When enabled, the LCD is also shown on steering wheels that have no `LCD` object, in the same place as on the default steering wheel: in the cockpit, on the 3D external steering wheels, and on the flat external steering wheels of cars whose cockpit steering wheel has none. When disabled (default), the LCD is only shown on steering wheels that have an `LCD` object.
 
 ### FontFile, FontFace, FontSize and FontWeight
 
