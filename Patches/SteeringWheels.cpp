@@ -223,9 +223,6 @@ namespace SteeringWheels
 	DWORD cockpitMeshOffsetsGuard = 0x00a4a204;	// bit 0 once GP4 has set them
 	DWORD tweakerCptSteerPosTable = 0x4005e594;	// GP4Tweak.dll, absolute cockpit wheel x, y, z per driver, 22 entries
 	DWORD tweakerCptDashPosTable = 0x4005e69c;	// GP4Tweak.dll, absolute cockpit dash x, y, z per driver, 22 entries
-	DWORD tweakerCptPosOff = 0x400284cc;		// non-zero: Tweaker writes GP4's offsets instead
-	DWORD tweakerCptPosHook = 0x0046fdee;		// Tweaker's patch of the offsets' initialisation in SetMeshTransforms
-	BYTE cockpitMeshOffsetsInitBytes[] = { 0xc7, 0x05, 0xf0, 0xa1, 0xa4, 0x00 };	// GP4's mov [dash y], ...
 
 	// Function Addresses
 	DWORD InitCarSteeringWheels = 0x0048b2c0;
@@ -688,7 +685,8 @@ namespace SteeringWheels
 	D3DMATRIX externalLightMapMatrix = {};
 	float (*tweakerSteerPos)[3] = NULL;	// set on the first draw when Tweaker's SteerPos is enabled, Tweaker loads after ApplyPatches
 	bool tweakerSteerPosChecked = false;
-	bool tweakerCptPos = false;			// Tweaker's CptSteerPos / CptDashPos place the cockpit meshes, checked on the first dash draw
+	float (*tweakerCptDashPos)[3] = NULL;	// set on the first dash draw when Tweaker's CptDashPos is enabled, Tweaker loads after ApplyPatches
+	float (*tweakerCptSteerPos)[3] = NULL;	// the same for its CptSteerPos
 	bool tweakerCptPosChecked = false;
 	map<BYTE*, ExternalWheelObjects> externalWheelObjects;	// per cockpit wheel mesh
 	vector<BYTE*> drawnMeshes;			// meshes whose objects were changed by the current external draw
@@ -2971,7 +2969,7 @@ namespace SteeringWheels
 	}
 
 	// Dash and wheel offsets of CGP4Cockpit::SetMeshTransforms for a car, what it would get in the cockpit: GP4 Tweaker's absolute
-	// CptDashPos / CptSteerPos per driver when its patch is in, as g_cockpitMeshOffsets only holds the viewed car's then; GP4's otherwise
+	// CptDashPos / CptSteerPos per driver when enabled, as g_cockpitMeshOffsets only holds the viewed car's then; GP4's otherwise
 	void cockpitMeshOffsetsFor(BYTE* car, float offsets[6])
 	{
 		if (!tweakerCptPosChecked)
@@ -2980,46 +2978,64 @@ namespace SteeringWheels
 
 			Tweaker* tweaker = Tweaker::getInstance();
 
-			tweakerCptPos = tweaker != NULL && tweaker->isEnabled() && (tweaker->getTweakState("CptSteerPos") || tweaker->getTweakState("CptDashPos"))
-				&& memcmp(MemUtils::addressToPtr<BYTE>(tweakerCptPosHook), cockpitMeshOffsetsInitBytes, sizeof(cockpitMeshOffsetsInitBytes)) != 0;
+			if (tweaker != NULL && tweaker->isEnabled())
+			{
+				if (tweaker->getTweakState("CptDashPos"))
+				{
+					tweakerCptDashPos = MemUtils::addressToPtr<float[3]>(tweakerCptDashPosTable);
+				}
 
-			OutputGP4PPDebugString("Steering Wheels: GP4 Tweaker CptSteerPos/CptDashPos " + string(tweakerCptPos ? "enabled, used for the external cockpit dashes" : "not enabled"));
+				if (tweaker->getTweakState("CptSteerPos"))
+				{
+					tweakerCptSteerPos = MemUtils::addressToPtr<float[3]>(tweakerCptSteerPosTable);
+				}
+			}
+
+			OutputGP4PPDebugString("Steering Wheels: GP4 Tweaker CptDashPos " + string(tweakerCptDashPos != NULL ? "enabled" : "not enabled")
+				+ ", CptSteerPos " + string(tweakerCptSteerPos != NULL ? "enabled" : "not enabled") + ", used for the external cockpit dashes");
 		}
 
+		bool tweakerCptPos = tweakerCptDashPos != NULL || tweakerCptSteerPos != NULL;
 		const float* gp4Offsets = (MemUtils::addressToValue<BYTE>(cockpitMeshOffsetsGuard) & 1) != 0 && !tweakerCptPos
 			? MemUtils::addressToPtr<float>(cockpitMeshOffsets) : GP4_COCKPIT_MESH_OFFSETS;
 
 		memcpy(offsets, gp4Offsets, 6 * sizeof(float));
 
-		// Tweaker's off state writes GP4's offsets, its driver lookup uses entry 0 past the table
-		if (tweakerCptPos && MemUtils::addressToValue<DWORD>(tweakerCptPosOff) == 0)
+		// Same driver lookup as Tweaker: entry 0 past the table
+		DWORD driver = field<DWORD>(car, CAR_DRIVER_INDEX) & 0x3f;
+
+		if (driver >= TWEAKER_CPT_POS_DRIVERS)
 		{
-			DWORD driver = field<DWORD>(car, CAR_DRIVER_INDEX) & 0x3f;
+			driver = 0;
+		}
 
-			if (driver >= TWEAKER_CPT_POS_DRIVERS)
-			{
-				driver = 0;
-			}
+		if (tweakerCptDashPos != NULL)
+		{
+			memcpy(offsets, tweakerCptDashPos[driver], 3 * sizeof(float));
+		}
 
-			memcpy(offsets, MemUtils::addressToPtr<float>(tweakerCptDashPosTable + driver * 12), 3 * sizeof(float));
-			memcpy(offsets + 3, MemUtils::addressToPtr<float>(tweakerCptSteerPosTable + driver * 12), 3 * sizeof(float));
+		if (tweakerCptSteerPos != NULL)
+		{
+			memcpy(offsets + 3, tweakerCptSteerPos[driver], 3 * sizeof(float));
 		}
 	}
 
-	// The dash at the car's own cockpit offset from its 3D external wheel, scaled with it: not tilted or turned, as in the cockpit
+	// The dash from the 3D external wheel, as the cockpit places the two meshes in the same frame: the wheel origin where SteerPos
+	// (or GP4's team offsets) puts it, plus the cockpit's dash offset from the wheel (CptDashPos - CptSteerPos with GP4 Tweaker,
+	// GP4's otherwise), both at the wheel's scale. The wheel's turn and tilt are around its own origin, so they don't move the dash
 	D3DMATRIX externalDashMatrix(BYTE* car, int team)
 	{
 		float offsets[6];
-		float offsetX, offsetY, offsetZ;
+		float wheelX, wheelY, wheelZ;
 
 		cockpitMeshOffsetsFor(car, offsets);
-		externalWheelOffsets(car, team, offsetX, offsetY, offsetZ);
+		externalWheelOffsets(car, team, wheelX, wheelY, wheelZ);
 
-		float wheelY = MemUtils::addressToValue<float>(stWheelY);
-		float wheelZ = MemUtils::addressToValue<float>(stWheelZ);
+		float x = wheelX + cockpitMeshScale * (offsets[0] - offsets[3]);
+		float y = wheelY + MemUtils::addressToValue<float>(stWheelY) + cockpitMeshScale * (offsets[1] - offsets[4]);
+		float z = wheelZ + MemUtils::addressToValue<float>(stWheelZ) + cockpitMeshScale * (offsets[2] - offsets[5]);
 
-		D3DMATRIX world = matrixMultiply(matrixTranslation(offsets[0] - offsets[3], offsets[1] - offsets[4], offsets[2] - offsets[5]), matrixScaling(cockpitMeshScale));
-		world = matrixMultiply(world, matrixTranslation(offsetX, offsetY + wheelY, offsetZ + wheelZ));
+		D3DMATRIX world = matrixMultiply(matrixScaling(cockpitMeshScale), matrixTranslation(x, y, z));
 
 		return matrixMultiply(world, field<D3DMATRIX>(car, CAR_MATRIX));
 	}
