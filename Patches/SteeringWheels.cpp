@@ -29,11 +29,11 @@ using namespace GP4PP;
 // steering wheel renderer only, and just before each separate draw a texture that is ours is
 // moved from stage 1 to stage 0, where the visible steering wheel texture lives.
 //
-// 3D external wheels (UseCockpitMesh): the cockpit steering wheel mesh is drawn on every car that
+// 3D external wheels ([ExternalCockpits] UseCockpitWheel): the cockpit steering wheel mesh is drawn on every car that
 // would get a flat external wheel, with only its static objects and the car's rev lights, flag lights, gear, water temperature, fuel,
 // position, lap, lap time, speed, driver status, warning and pit lights shown, and GP4's flat wheel is
 // skipped for those cars. Each car uses the cockpit steering wheel it gets in the cockpit view,
-// scaled by CockpitMeshScale. The meshes are shared with the cockpit, so the placement of the
+// scaled by WheelScale. The meshes are shared with the cockpit, so the placement of the
 // selected one is restored after the draw.
 //
 // Cockpit wheel and dash: the cockpit draws the meshes at CGP4Cockpit + 0xd8c (wheel) and
@@ -66,15 +66,19 @@ namespace SteeringWheels
 	AssetSettings externalSettings = { "ExternalSteeringWheels", "External Steering Wheels", "stwheel_{teamname}.tga", "stwheel_{teamname}_car{car}.tga", false, false, true, "", false };
 	AssetSettings cockpitSettings = { "CockpitSteeringWheels", "Cockpit Steering Wheels", "cockpits\\{teamname}\\cockpit_wheel.gp4", "cockpits\\{teamname}_car{car}\\cockpit_wheel.gp4", false, false, true, "", false };
 	AssetSettings dashSettings = { "CockpitDashes", "Cockpit Dashes", "cockpits\\{teamname}\\cockpit_dash.gp4", "cockpits\\{teamname}_car{car}\\cockpit_dash.gp4", false, false, true, "", false };
-	bool useCockpitMesh = false;
+	const string EXTERNAL_COCKPIT_SECTION = "ExternalCockpits";	// [ExternalCockpits] in GP4PP.ini, [ExternalCockpits<n>] in its Ini
+	const string EXTERNAL_COCKPIT_NAME = "External Cockpits";	// for the log
+	bool useCockpitMesh = false;			// [ExternalCockpits] UseCockpitWheel (GP4++ 2.3: [ExternalSteeringWheels] UseCockpitMesh)
 	const float DEFAULT_COCKPIT_MESH_SCALE = 0.7f;
-	float cockpitMeshScale = DEFAULT_COCKPIT_MESH_SCALE;
-	bool externalLcd = false;				// LCD on the viewed car's external wheel, flat or 3D
-	bool useCockpitDash = false;			// [ExternalSteeringWheels] UseCockpitDash: the car's cockpit dash with its 3D external wheel
+	float cockpitMeshScale = DEFAULT_COCKPIT_MESH_SCALE;	// [ExternalCockpits] WheelScale (GP4++ 2.3: [ExternalSteeringWheels] CockpitMeshScale)
+	bool externalLcd = false;				// [ExternalCockpits] ShowLCD: LCD on the viewed car's external wheel, flat or 3D
+	bool useCockpitDash = false;			// [ExternalCockpits] UseCockpitDash: the car's cockpit dash with its 3D external wheel
+	float cockpitDashScale = DEFAULT_COCKPIT_MESH_SCALE;	// [ExternalCockpits] DashScale: the external dash mesh's own scale, WheelScale when missing or 0 or less
 	bool advancedCarShader = false;			// [CockpitSteeringWheels] AdvancedCarShader: unlit objects on the advanced car shader, lit ones and the LCD on the cockpit shader
 	bool advancedCarShaderPatched = false;
-	bool glovesPosition = false;			// per-car glove and wrist offsets on the external wheels, flat or 3D
-	IniFile glovesIni;						// per-car sections, read once the car count is known
+	bool glovesPosition = false;			// [ExternalCockpits] GlovesPosition: per-car glove and wrist offsets on the external wheels, flat or 3D
+	bool cockpitDashPosition = false;		// [ExternalCockpits] DashPosition: per-car external dash positions
+	IniFile externalCockpitIni;				// [ExternalCockpits] Ini: [ExternalCockpits<n>] per car, read once the car count is known
 	bool lcdTextDepthPatched = false;
 	bool externalLcdPass = false;			// CGP4LCD::Draw runs for the external wheel
 	BYTE* externalLcdCar = NULL;			// car data the external wheel's LCD was last drawn for
@@ -85,6 +89,7 @@ namespace SteeringWheels
 	bool lcdTextDepthTest = false;			// the text of this pass is moved onto the surface and depth-tested
 	float lcdTextSurface[3] = {};			// world point on the LCD surface, slightly towards the driver
 	BYTE* lcdTextSurfaceMesh = NULL;		// mesh it was taken from, NULL for a flat wheel
+	bool lcdTextSurfaceIsLcd = false;		// the surface is an LCD object (the wheel's or the dash's): always used, however far from the origin plane
 	vector<BYTE*> lcdTextDepthLogged;
 	vector<BYTE*> lcdTextSurfaceLogged;		// meshes whose external LCD text surface was logged
 	AssetSettings lcdSettings = { "CockpitLCD", "Cockpit LCD", "{teamname}\\{language}.pos", "{teamname}_car{car}\\{language}.pos", false, false, true, "", false };
@@ -111,6 +116,11 @@ namespace SteeringWheels
 	bool glyphPagePatched = false;
 
 	// Constants
+	// Cockpit object slots: GP4's 294 cockpit object names (cockpitObjectNames, 0x006412f8), each at a fixed index, its slot, e.g.
+	// 0x000 steering_wheel, 0x0d9 Gear_R, 0x107 LED01_off, 0x125 LCD. CGP4Cockpit::LoadMesh maps every slot to one mesh object:
+	// the first object with that name (GetObjectIndexByName) in the dash, replaced by the wheel's when the wheel has the name too
+	// (buildMapping does the same). The cockpit only ever shows and hides those mapped objects, one per slot. Every other object
+	// (the dash body, other names, repeated names, a dash name the wheel took) keeps the drawn flag it was loaded with
 	const int NUM_COCKPIT_OBJECTS = 0x126;
 	const int VANILLA = -1;
 
@@ -205,6 +215,8 @@ namespace SteeringWheels
 	DWORD playerDynamicData = 0x0066d820;		// car physics data of the player, its fuel is the only one shown in a race
 	DWORD driverStatusData = 0x0066d828;		// car physics data that also gets the driver status light when driverStatusEnabled is set
 	DWORD driverStatusEnabled = 0x007aafd4;		// byte
+	DWORD difficultyLevel = 0x007ad89e;		// word g_difficultyLevel: 0 Rookie, 1 Amateur, 2 Semi Pro, 3 Pro, 4 Ace
+	DWORD oppositionSpread = 0x007ad8a0;	// word g_oppositionSpread: 0 all the same, 1 season levels, 2 random
 	DWORD bestLapOrder = 0x00675958;			// car ids by best lap, position outside a race
 	DWORD numBestLapOrder = 0x0066d8ec;			// dword
 	DWORD stWheelCarsDrawn = 0x00a4d6a0;		// dword, cars written to the external wheel buffers this frame
@@ -454,7 +466,7 @@ namespace SteeringWheels
 	const BYTE RACE_FLAG_DASH_RESET = 0x20;
 	const DWORD LCD_TEXT_ZBIAS = 2;				// 0..16, the depth-tested text stays in front of the LCD object it lies on
 	const float LCD_TEXT_SURFACE_OFFSET = 0.001f;	// world units towards the driver, against flickering on the surface
-	const float LCD_TEXT_MAX_DEPTH = 0.1f;			// world units: a surface further from the origin plane of the mesh is a wrong reading, not used
+	const float LCD_TEXT_MAX_DEPTH = 0.1f;			// world units: a guessed surface (main object, whole mesh) further from the origin plane of the mesh is a wrong reading, not used
 	const DWORD MESH_FILE_NAME = 0xa0;			// CGP4Mesh fileName_0xa0, char[128]
 	const DWORD LCD_LANGUAGE = 0x08;			// CGP4LCD LanguageData*
 	const DWORD LCD_GROUPS = 0x19c;				// CGP4LCD GP4ScreenObjectManager*[40]
@@ -547,6 +559,14 @@ namespace SteeringWheels
 	const int NUM_GEARS = 9;
 	const int COCKPIT_GEAR_R = 0xd9;
 
+	// LEDs: LEDn_on at LED01_ON + 2 * (n - 1), its LEDn_off right after
+	const int NUM_LEDS = 5;
+	const int COCKPIT_LED01_ON = 0x106;
+
+	// opposition_spread_1 to _3
+	const int NUM_OPPOSITION_SPREADS = 3;
+	const int COCKPIT_OPPOSITION_SPREAD_1 = 0xfb;
+
 	const BYTE COCKPIT_LIGHT_MAP_SHADER = 0x13;
 	const BYTE ADVANCED_CAR_SHADER = 0x12;
 	const DWORD SHADER_LIGHT_MAP = 0x60;
@@ -624,9 +644,12 @@ namespace SteeringWheels
 		int car;		// 0 or 1
 	};
 
-	// Objects of a cockpit steering wheel mesh shown on the external wheels, -1 when the mesh does not have them
-	struct ExternalWheelObjects
+	// Objects of a cockpit steering wheel or dash mesh shown on the external wheels, -1 when the mesh does not have them. For a dash,
+	// only its own: the car's wheel replaces the dash's object of any name it also has, as in the cockpit (buildMapping)
+	struct ExternalMeshObjects
 	{
+		vector<int> slots = {};					// every cockpit slot object of its own, what the dash hides before showing its statics
+		vector<int> litSlots = {};				// its own slot objects GP4 draws without the track shadow (g_cockpitObjectIsLit)
 		vector<int> statics = {};
 		vector<int> litStatics = {};				// the static objects GP4 lights up (the labels), drawn without the track shadow
 		vector<int> advancedStatics = {};			// the unlit static objects using the advanced car shader
@@ -634,6 +657,9 @@ namespace SteeringWheels
 		int revOn[2][NUM_REV_LIGHTS] = {};		// left, right
 		int flagOn[2][NUM_FLAG_LIGHTS] = {};		// left, right
 		int gears[NUM_GEARS] = {};
+		int ledOn[NUM_LEDS] = {};					// LED01 to LED05
+		int ledOff[NUM_LEDS] = {};					// also in statics, the lit LED's one is hidden
+		int oppositionSpreads[NUM_OPPOSITION_SPREADS] = {};
 		vector<pair<int, int>> displays = {};		// cockpit slot and mesh object of each per-car display object found
 	};
 
@@ -658,14 +684,16 @@ namespace SteeringWheels
 	vector<int> hiddenWheelBlocks;		// blocks of the 3D wheel cars in the current external draw
 	bool wheelBlocksLogged = false;
 
-	struct GlovesOffset
+	struct CarPosition
 	{
 		bool set;
 		float x, y, z;
 	};
 
-	vector<GlovesOffset> glovesOffsets;		// per car, from glovesIni
+	vector<CarPosition> glovesOffsets;		// per car, GlovesPosition from externalCockpitIni
 	int numGlovesCars = 0;
+	vector<CarPosition> dashPositions;		// per car, DashPosition from externalCockpitIni: absolute, on the cockpit's base (GP4's dash offset, GP4 Tweaker's CptDashPos)
+	int numDashPositionCars = 0;
 	float* wheelVertices = NULL;			// locked vertex buffer of the current external draw
 	DWORD wheelVertexBlockOffset = 0;		// bytes from the start of the vertex buffer to the last car's vertices
 	vector<pair<int, int>> glovesWheelBlocks;	// block and car index of the cars whose gloves move in the current external draw
@@ -688,7 +716,7 @@ namespace SteeringWheels
 	float (*tweakerCptDashPos)[3] = NULL;	// set on the first dash draw when Tweaker's CptDashPos is enabled, Tweaker loads after ApplyPatches
 	float (*tweakerCptSteerPos)[3] = NULL;	// the same for its CptSteerPos
 	bool tweakerCptPosChecked = false;
-	map<BYTE*, ExternalWheelObjects> externalWheelObjects;	// per cockpit wheel mesh
+	map<pair<BYTE*, BYTE*>, ExternalMeshObjects> externalMeshObjects;	// per cockpit mesh and, for a dash, the car's wheel mesh
 	vector<BYTE*> drawnMeshes;			// meshes whose objects were changed by the current external draw
 	int numDynamicData = 0;				// read from GP4's code by readDynamicDataCount(), 0 = no gears and flags
 	vector<BYTE*> carDynamicData;		// car physics data per car index, NULL when not found
@@ -1044,6 +1072,7 @@ namespace SteeringWheels
 	int drawCockpitMeshWheels(BYTE* device, int skipCar);
 	void drawFlatWheelLcd(BYTE* device, int skipCar);
 	BYTE* externalWheelMesh(BYTE* cockpit, int carIndex);
+	BYTE* externalDashMesh(BYTE* cockpit, int carIndex);
 	void updateCarDynamicData();
 
 	bool isFrameMeshCar(BYTE* car)
@@ -1061,7 +1090,7 @@ namespace SteeringWheels
 
 	float externalWheelAngle(BYTE* car);
 
-	void moveGloves(float* vertices, BYTE* car, const GlovesOffset& offset)
+	void moveGloves(float* vertices, BYTE* car, const CarPosition& offset)
 	{
 		// GP4's glove transform without its translation: turned with the wheel, then with the car
 		D3DMATRIX rotation = matrixMultiply(matrixRotationZ(externalWheelAngle(car)), field<D3DMATRIX>(car, CAR_MATRIX));
@@ -1693,7 +1722,7 @@ namespace SteeringWheels
 		cockpitSets.clear();
 		carCockpitSet.assign(numCars, VANILLA);
 		selectionLogged.assign(numCars, false);
-		externalWheelObjects.clear();
+		externalMeshObjects.clear();
 	}
 
 	int findCockpitMesh(const vector<CockpitMesh>& meshes, const string& fileName)
@@ -2082,15 +2111,34 @@ namespace SteeringWheels
 		lcdLayoutsLoaded = true;
 		carLcdLayout.assign(numCars, VANILLA);
 
-		for (const CockpitMesh& entry : cockpitWheelMeshes)
+		// Where each cockpit wheel and dash pair shows the LCD text, as the cockpit does: the wheel's LCD object, the dash's when the
+		// wheel has none
+		for (const CockpitSet& set : cockpitSets)
 		{
-			if (entry.loaded && entry.mesh != NULL)
-			{
-				bool hasLcd = GetObjectIndexByNameFunc(entry.mesh, "LCD") != 0xffffffff;
+			BYTE* wheelMesh = wheelMeshOf(set.wheel);
+			BYTE* dashMesh = dashMeshOf(set.dash);
 
-				OutputGP4PPDebugString("Steering Wheels: " + entry.fileName
-					+ (hasLcd ? " has an LCD object" : (alwaysShowLcd ? " has no LCD object, LCD forced (AlwaysShow)" : " has no LCD object, LCD not shown")));
+			if (wheelMesh == NULL)
+			{
+				continue;
 			}
+
+			string where;
+
+			if (GetObjectIndexByNameFunc(wheelMesh, "LCD") != 0xffffffff)
+			{
+				where = "LCD on the wheel's LCD object";
+			}
+			else if (dashMesh != NULL && GetObjectIndexByNameFunc(dashMesh, "LCD") != 0xffffffff)
+			{
+				where = "LCD on the dash's LCD object";
+			}
+			else
+			{
+				where = alwaysShowLcd ? "no LCD object in the wheel or dash, LCD forced (AlwaysShow)" : "no LCD object in the wheel or dash, LCD not shown";
+			}
+
+			OutputGP4PPDebugString("Steering Wheels: " + meshFileOf(cockpitWheelMeshes, set.wheel) + " with " + meshFileOf(cockpitDashMeshes, set.dash) + ": " + where);
 		}
 
 		if (!lcdSettings.enabled)
@@ -2320,8 +2368,10 @@ namespace SteeringWheels
 		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(cockpitPointer);
 		BYTE* lcdMesh = lcd != NULL ? field<BYTE*>(lcd, LCD_MESH) : NULL;
 		BYTE* wheelMesh = (cockpit != NULL && cockpit == cockpitObject) ? field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) : NULL;
+		BYTE* dashMesh = (cockpit != NULL && cockpit == cockpitObject) ? field<BYTE*>(cockpit, COCKPIT_DASH_MESH) : NULL;
 		bool custom = wheelMesh != NULL && lcdMesh != NULL && wheelMesh != lcdMesh;
 		bool hasLcd = custom && GetObjectIndexByNameFunc(wheelMesh, "LCD") != 0xffffffff;
+		bool dashLcd = custom && !hasLcd && dashMesh != NULL && GetObjectIndexByNameFunc(dashMesh, "LCD") != 0xffffffff;
 
 		vector<LcdPosition>* layout = NULL;
 
@@ -2341,6 +2391,11 @@ namespace SteeringWheels
 		{
 			// GP4 places the text with the LCD object of the wheel it was built with: use the drawn wheel's own
 			field<BYTE*>(lcd, LCD_MESH) = wheelMesh;
+		}
+		else if (dashLcd)
+		{
+			// The wheel has none: the dash's own LCD, which the cockpit maps the LCD slot to then
+			field<BYTE*>(lcd, LCD_MESH) = dashMesh;
 		}
 		else if (custom && alwaysShowLcd)
 		{
@@ -2372,7 +2427,7 @@ namespace SteeringWheels
 		}
 
 		// The LCD keeps the mesh it was built with, ours are freed with the cockpit
-		if (hasLcd)
+		if (hasLcd || dashLcd)
 		{
 			field<BYTE*>(lcd, LCD_MESH) = lcdMesh;
 		}
@@ -2427,7 +2482,7 @@ namespace SteeringWheels
 		__asm ret
 	}
 
-	const ExternalWheelObjects& findExternalWheelObjects(BYTE* mesh);
+	const ExternalMeshObjects& findExternalMeshObjects(BYTE* mesh, BYTE* wheelMesh = NULL);
 
 	const float MAX_OBJECT_BOUNDS = 1.0e6f;		// past this a corner is GP4's initial box of an object without faces
 	const DWORD OBJECT_BOUNDS_CENTRE = 0x08;	// centre_0x8, in the frame the object is drawn in (GetWorldBoundingSphere? transforms it by that matrix alone)
@@ -2643,7 +2698,7 @@ namespace SteeringWheels
 	// object when none of them has a name of GP4's cockpit objects
 	int mainWheelObject(BYTE* mesh)
 	{
-		int mainObject = largestObject(mesh, findExternalWheelObjects(mesh).statics);
+		int mainObject = largestObject(mesh, findExternalMeshObjects(mesh).statics);
 
 		if (mainObject == -1)
 		{
@@ -2692,7 +2747,8 @@ namespace SteeringWheels
 
 		float z = matrixLocalZ(*world, lcdTextSurface);
 		float distance = fabsf(z) * sqrtf(world->_31 * world->_31 + world->_32 * world->_32 + world->_33 * world->_33);
-		bool usable = distance < LCD_TEXT_MAX_DEPTH;
+		// A dash LCD can sit well off the dash's origin plane; the limit only guards the guessed surfaces (main object, whole mesh)
+		bool usable = lcdTextSurfaceIsLcd || distance < LCD_TEXT_MAX_DEPTH;
 
 		if (find(lcdTextDepthLogged.begin(), lcdTextDepthLogged.end(), lcdTextSurfaceMesh) == lcdTextDepthLogged.end())
 		{
@@ -2718,7 +2774,7 @@ namespace SteeringWheels
 	}
 
 	// GP4 only fills and draws the LCD in the cockpit view: do both for the viewed car's 3D external wheel, as if it were the cockpit car
-	void drawExternalLcd(BYTE* device, BYTE* mesh, const D3DMATRIX& world, int carIndex)
+	void drawExternalLcd(BYTE* device, BYTE* mesh, BYTE* dashMesh, const D3DMATRIX& world, int carIndex)
 	{
 		BYTE* lcd = MemUtils::addressToValue<BYTE*>(lcdPointer);
 		BYTE* data = carDynamicData.empty() ? NULL : carDynamicData[carIndex];
@@ -2731,30 +2787,43 @@ namespace SteeringWheels
 		}
 
 		BYTE* textMesh = mesh;
+		BYTE* surfaceMesh = mesh;	// where the text surface is looked for: the 3D wheel, or the dash with the LCD
 
 		if (mesh == NULL || GetObjectIndexByNameFunc(mesh, "LCD") == 0xffffffff)
 		{
-			// Flat wheels follow the car's cockpit wheel, 3D wheels without an LCD object show it only with AlwaysShow
-			BYTE* cockpitWheel = mesh == NULL ? externalWheelMesh(cockpit, carIndex) : mesh;
-			bool wheelHasLcd = cockpitWheel == NULL || GetObjectIndexByNameFunc(cockpitWheel, "LCD") != 0xffffffff;
-
-			if ((!wheelHasLcd && !alwaysShowLcd) || lcdMesh == mesh || GetObjectIndexByNameFunc(lcdMesh, "LCD") == 0xffffffff)
+			if (mesh != NULL && dashMesh != NULL && GetObjectIndexByNameFunc(dashMesh, "LCD") != 0xffffffff)
 			{
-				return;
+				// The car's dash has the LCD, as the cockpit uses then: it was just placed on the car by drawExternalDash
+				textMesh = dashMesh;
+				surfaceMesh = dashMesh;
 			}
+			else
+			{
+				// Flat wheels follow the car's cockpit wheel or dash, 3D wheels without an LCD object show it only with AlwaysShow
+				BYTE* cockpitWheel = mesh == NULL ? externalWheelMesh(cockpit, carIndex) : mesh;
+				BYTE* cockpitDash = mesh == NULL ? externalDashMesh(cockpit, carIndex) : NULL;
+				bool wheelHasLcd = cockpitWheel == NULL || GetObjectIndexByNameFunc(cockpitWheel, "LCD") != 0xffffffff
+					|| (cockpitDash != NULL && GetObjectIndexByNameFunc(cockpitDash, "LCD") != 0xffffffff);
 
-			// Same as AlwaysShow in the cockpit: the default wheel, placed where this car's wheel is, places the text
-			textMesh = lcdMesh;
+				if ((!wheelHasLcd && !alwaysShowLcd) || lcdMesh == mesh || GetObjectIndexByNameFunc(lcdMesh, "LCD") == 0xffffffff)
+				{
+					return;
+				}
 
-			MeshSetTransformFunc(textMesh, &world, -1);
-			MeshUpdateTransformsFunc(textMesh, -1, 0);
+				// Same as AlwaysShow in the cockpit: the default wheel, placed where this car's wheel is, places the text
+				textMesh = lcdMesh;
+
+				MeshSetTransformFunc(textMesh, &world, -1);
+				MeshUpdateTransformsFunc(textMesh, -1, 0);
+			}
 		}
 
 		// Where the text goes: the face of the LCD object towards the driver, of the wheel body with AlwaysShow, or the flat wheel itself
 		BYTE* car = carAt(carIndex);
 
 		lcdTextSurfaceSet = false;
-		lcdTextSurfaceMesh = mesh;
+		lcdTextSurfaceIsLcd = false;
+		lcdTextSurfaceMesh = surfaceMesh;
 
 		if (car != NULL)
 		{
@@ -2773,18 +2842,19 @@ namespace SteeringWheels
 			else
 			{
 				BoxFrame boxFrame = BOX_OWN_MATRIX;
-				LcdTextSurface surface = lcdSurfacePoint(mesh, textMesh == mesh, back, lcdTextSurface, boxFrame);
+				LcdTextSurface surface = lcdSurfacePoint(surfaceMesh, textMesh == surfaceMesh, back, lcdTextSurface, boxFrame);
 
 				lcdTextSurfaceSet = surface != LCD_SURFACE_NONE;
+				lcdTextSurfaceIsLcd = surface == LCD_SURFACE_LCD;
 
-				if (lcdTextSurfaceSet && find(lcdTextSurfaceLogged.begin(), lcdTextSurfaceLogged.end(), mesh) == lcdTextSurfaceLogged.end())
+				if (lcdTextSurfaceSet && find(lcdTextSurfaceLogged.begin(), lcdTextSurfaceLogged.end(), surfaceMesh) == lcdTextSurfaceLogged.end())
 				{
-					lcdTextSurfaceLogged.push_back(mesh);
+					lcdTextSurfaceLogged.push_back(surfaceMesh);
 
 					const char* surfaceNames[] = { "", "the LCD object", "the main object", "the whole mesh" };
 					const char* frameNames[] = { "object matrix", "box in object frame", "box in mesh frame" };
 
-					OutputGP4PPDebugString("Steering Wheels: external LCD text on " + string(surfaceNames[surface]) + " (" + frameNames[boxFrame] + ") [" + string(reinterpret_cast<char*>(mesh + MESH_FILE_NAME)) + "]");
+					OutputGP4PPDebugString("Steering Wheels: external LCD text on " + string(surfaceNames[surface]) + " (" + frameNames[boxFrame] + ") [" + string(reinterpret_cast<char*>(surfaceMesh + MESH_FILE_NAME)) + "]");
 				}
 			}
 
@@ -2794,11 +2864,11 @@ namespace SteeringWheels
 			}
 		}
 
-		if (!lcdTextSurfaceSet && find(lcdTextDepthLogged.begin(), lcdTextDepthLogged.end(), mesh) == lcdTextDepthLogged.end())
+		if (!lcdTextSurfaceSet && find(lcdTextDepthLogged.begin(), lcdTextDepthLogged.end(), surfaceMesh) == lcdTextDepthLogged.end())
 		{
-			lcdTextDepthLogged.push_back(mesh);
+			lcdTextDepthLogged.push_back(surfaceMesh);
 
-			string meshName = mesh != NULL ? string(reinterpret_cast<char*>(mesh + MESH_FILE_NAME)) : "flat steering wheel";
+			string meshName = surfaceMesh != NULL ? string(reinterpret_cast<char*>(surfaceMesh + MESH_FILE_NAME)) : "flat steering wheel";
 
 			OutputGP4PPDebugString("Steering Wheels: external LCD surface not found, text drawn without the depth test [" + meshName + "]");
 		}
@@ -3022,8 +3092,10 @@ namespace SteeringWheels
 
 	// The dash from the 3D external wheel, as the cockpit places the two meshes in the same frame: the wheel origin where SteerPos
 	// (or GP4's team offsets) puts it, plus the cockpit's dash offset from the wheel (CptDashPos - CptSteerPos with GP4 Tweaker,
-	// GP4's otherwise), both at the wheel's scale. The wheel's turn and tilt are around its own origin, so they don't move the dash
-	D3DMATRIX externalDashMatrix(BYTE* car, int team)
+	// GP4's otherwise), both at the wheel's scale. The wheel's turn and tilt are around its own origin, so they don't move the dash.
+	// With DashPosition the dash offset is the car's ExternalCockpits.ini position, or GP4's default one, instead of CptDashPos.
+	// The dash mesh itself is scaled by DashScale, around its own origin, which doesn't move it
+	D3DMATRIX externalDashMatrix(BYTE* car, int team, int carIndex)
 	{
 		float offsets[6];
 		float wheelX, wheelY, wheelZ;
@@ -3031,11 +3103,20 @@ namespace SteeringWheels
 		cockpitMeshOffsetsFor(car, offsets);
 		externalWheelOffsets(car, team, wheelX, wheelY, wheelZ);
 
+		if (cockpitDashPosition)
+		{
+			bool set = carIndex >= 0 && carIndex < (int)dashPositions.size() && dashPositions[carIndex].set;
+
+			offsets[0] = set ? dashPositions[carIndex].x : GP4_COCKPIT_MESH_OFFSETS[0];
+			offsets[1] = set ? dashPositions[carIndex].y : GP4_COCKPIT_MESH_OFFSETS[1];
+			offsets[2] = set ? dashPositions[carIndex].z : GP4_COCKPIT_MESH_OFFSETS[2];
+		}
+
 		float x = wheelX + cockpitMeshScale * (offsets[0] - offsets[3]);
 		float y = wheelY + MemUtils::addressToValue<float>(stWheelY) + cockpitMeshScale * (offsets[1] - offsets[4]);
 		float z = wheelZ + MemUtils::addressToValue<float>(stWheelZ) + cockpitMeshScale * (offsets[2] - offsets[5]);
 
-		D3DMATRIX world = matrixMultiply(matrixScaling(cockpitMeshScale), matrixTranslation(x, y, z));
+		D3DMATRIX world = matrixMultiply(matrixScaling(cockpitDashScale), matrixTranslation(x, y, z));
 
 		return matrixMultiply(world, field<D3DMATRIX>(car, CAR_MATRIX));
 	}
@@ -3079,7 +3160,7 @@ namespace SteeringWheels
 					updateCarDynamicData();
 				}
 
-				drawExternalLcd(device, NULL, externalWheelMatrix(car, team, true), carIndex);
+				drawExternalLcd(device, NULL, NULL, externalWheelMatrix(car, team, true), carIndex);
 			}
 
 			return;
@@ -3137,17 +3218,43 @@ namespace SteeringWheels
 		return objectIndex == 0xffffffff ? -1 : (int)objectIndex;
 	}
 
-	const ExternalWheelObjects& findExternalWheelObjects(BYTE* mesh)
+	// A dash's object only counts when the car's wheel doesn't have the same name, as the wheel's replaces it in the cockpit
+	int findOwnObject(BYTE* mesh, BYTE* wheelMesh, int cockpitObject)
 	{
-		auto found = externalWheelObjects.find(mesh);
+		int objectIndex = findObject(mesh, cockpitObject);
 
-		if (found != externalWheelObjects.end())
+		return objectIndex != -1 && wheelMesh != NULL && findObject(wheelMesh, cockpitObject) != -1 ? -1 : objectIndex;
+	}
+
+	const ExternalMeshObjects& findExternalMeshObjects(BYTE* mesh, BYTE* wheelMesh)
+	{
+		pair<BYTE*, BYTE*> key = make_pair(mesh, wheelMesh);
+		auto found = externalMeshObjects.find(key);
+
+		if (found != externalMeshObjects.end())
 		{
 			return found->second;
 		}
 
-		ExternalWheelObjects& wheelObjects = externalWheelObjects[mesh];
-		vector<int>& objects = wheelObjects.statics;
+		ExternalMeshObjects& meshObjects = externalMeshObjects[key];
+		vector<int>& objects = meshObjects.statics;
+		string meshType = wheelMesh == NULL ? "steering wheel" : "dash";
+
+		// Every slot object of its own: a dash hides these at rest, its body keeps the drawn flag it was loaded with
+		for (int slot = 0; slot < NUM_COCKPIT_OBJECTS; slot++)
+		{
+			int objectIndex = findOwnObject(mesh, wheelMesh, slot);
+
+			if (objectIndex != -1)
+			{
+				meshObjects.slots.push_back(objectIndex);
+
+				if (cockpitSlotLit(slot))
+				{
+					meshObjects.litSlots.push_back(objectIndex);
+				}
+			}
+		}
 
 		// Rev lights, same objects CGP4Cockpit::SetRevLights uses
 		int numRevLights = 0;
@@ -3158,9 +3265,9 @@ namespace SteeringWheels
 			{
 				int revOn = (side == 0 ? COCKPIT_LEFT_REV1_ON : COCKPIT_RIGHT_REV1_ON) + light * 2;
 
-				wheelObjects.revOn[side][light] = findObject(mesh, revOn);
+				meshObjects.revOn[side][light] = findOwnObject(mesh, wheelMesh, revOn);
 
-				if (wheelObjects.revOn[side][light] != -1)
+				if (meshObjects.revOn[side][light] != -1)
 				{
 					numRevLights++;
 				}
@@ -3177,9 +3284,9 @@ namespace SteeringWheels
 			{
 				int flagOn = (side == 0 ? COCKPIT_LEFT_FLAG1_ON : COCKPIT_RIGHT_FLAG1_ON) + light * 2;
 
-				wheelObjects.flagOn[side][light] = findObject(mesh, flagOn);
+				meshObjects.flagOn[side][light] = findOwnObject(mesh, wheelMesh, flagOn);
 
-				if (wheelObjects.flagOn[side][light] != -1)
+				if (meshObjects.flagOn[side][light] != -1)
 				{
 					numFlagLights++;
 				}
@@ -3188,18 +3295,30 @@ namespace SteeringWheels
 
 		for (int gear = 0; gear < NUM_GEARS; gear++)
 		{
-			wheelObjects.gears[gear] = findObject(mesh, COCKPIT_GEAR_R + gear);
+			meshObjects.gears[gear] = findOwnObject(mesh, wheelMesh, COCKPIT_GEAR_R + gear);
 
-			if (wheelObjects.gears[gear] != -1)
+			if (meshObjects.gears[gear] != -1)
 			{
 				numGears++;
 			}
 		}
 
+		// LEDs and opposition spread, same objects CGP4Cockpit::SetLedIndex and UpdateDisplayObjects use
+		for (int led = 0; led < NUM_LEDS; led++)
+		{
+			meshObjects.ledOn[led] = findOwnObject(mesh, wheelMesh, COCKPIT_LED01_ON + led * 2);
+			meshObjects.ledOff[led] = findOwnObject(mesh, wheelMesh, COCKPIT_LED01_ON + led * 2 + 1);
+		}
+
+		for (int spread = 0; spread < NUM_OPPOSITION_SPREADS; spread++)
+		{
+			meshObjects.oppositionSpreads[spread] = findOwnObject(mesh, wheelMesh, COCKPIT_OPPOSITION_SPREAD_1 + spread);
+		}
+
 		// What the cockpit shows when nothing is lit: the steering wheel itself, Warning_off and the LEDs in their off state
 		for (int cockpitObject : COCKPIT_STATIC_OBJECTS)
 		{
-			int objectIndex = findObject(mesh, cockpitObject);
+			int objectIndex = findOwnObject(mesh, wheelMesh, cockpitObject);
 
 			if (objectIndex != -1)
 			{
@@ -3207,7 +3326,7 @@ namespace SteeringWheels
 
 				if (cockpitSlotLit(cockpitObject))
 				{
-					wheelObjects.litStatics.push_back(objectIndex);
+					meshObjects.litStatics.push_back(objectIndex);
 				}
 			}
 		}
@@ -3218,24 +3337,26 @@ namespace SteeringWheels
 		for (int objectIndex : objects)
 		{
 			if (advancedShader != NULL && GetObjectShaderFunc(mesh, objectIndex) == advancedShader
-				&& find(wheelObjects.litStatics.begin(), wheelObjects.litStatics.end(), objectIndex) == wheelObjects.litStatics.end())
+				&& find(meshObjects.litStatics.begin(), meshObjects.litStatics.end(), objectIndex) == meshObjects.litStatics.end())
 			{
-				wheelObjects.advancedStatics.push_back(objectIndex);
+				meshObjects.advancedStatics.push_back(objectIndex);
 			}
 		}
 
-		// The LCD, which the cockpit draws over the steering wheel in its lit pass: names compare without case
+		// The LCD, which the cockpit draws over the steering wheel in its lit pass: names compare without case. A dash's only when
+		// the car's wheel has none, as the wheel's LCD replaces it in the cockpit (the split LCD[n] parts follow the same rule)
+		bool lcdOwned = wheelMesh == NULL || findExternalMeshObjects(wheelMesh).lcds.empty();
 		DWORD numMeshObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
 
-		for (DWORD objectIndex = 0; field<BYTE*>(mesh, MESH_OBJECTS) != NULL && numMeshObjects <= MAX_MESH_OBJECTS && objectIndex < numMeshObjects; objectIndex++)
+		for (DWORD objectIndex = 0; lcdOwned && field<BYTE*>(mesh, MESH_OBJECTS) != NULL && numMeshObjects <= MAX_MESH_OBJECTS && objectIndex < numMeshObjects; objectIndex++)
 		{
 			if (isLcdObjectName(meshObjectName(mesh, (int)objectIndex)))
 			{
-				wheelObjects.lcds.push_back((int)objectIndex);
+				meshObjects.lcds.push_back((int)objectIndex);
 			}
 		}
 
-		OutputGP4PPDebugString("Steering Wheels: 3D external steering wheel uses " + to_string(objects.size()) + " static object(s) (" + to_string(wheelObjects.advancedStatics.size()) + " with the advanced car shader), " + to_string(numRevLights) + " rev light(s), " + to_string(numFlagLights) + " flag light(s) and " + to_string(numGears) + " gear(s) of the cockpit steering wheel mesh at " + MemUtils::dwordToString(PtrToUlong(mesh)));
+		OutputGP4PPDebugString("Steering Wheels: 3D external steering wheel uses " + to_string(objects.size()) + " static object(s) (" + to_string(meshObjects.advancedStatics.size()) + " with the advanced car shader), " + to_string(numRevLights) + " rev light(s), " + to_string(numFlagLights) + " flag light(s) and " + to_string(numGears) + " gear(s) of the cockpit " + meshType + " mesh at " + MemUtils::dwordToString(PtrToUlong(mesh)));
 
 		// Other displays, counted per display as their objects are often part of the dash mesh instead
 		string displayCounts;
@@ -3246,11 +3367,11 @@ namespace SteeringWheels
 
 			for (int slot = group.first; slot <= group.last; slot++)
 			{
-				int objectIndex = findObject(mesh, slot);
+				int objectIndex = findOwnObject(mesh, wheelMesh, slot);
 
 				if (objectIndex != -1)
 				{
-					wheelObjects.displays.push_back(make_pair(slot, objectIndex));
+					meshObjects.displays.push_back(make_pair(slot, objectIndex));
 					numObjects++;
 				}
 			}
@@ -3258,12 +3379,12 @@ namespace SteeringWheels
 			displayCounts += (displayCounts.empty() ? "" : ", ") + string(group.name) + " " + to_string(numObjects);
 		}
 
-		OutputGP4PPDebugString("Steering Wheels: display objects of the cockpit steering wheel mesh at " + MemUtils::dwordToString(PtrToUlong(mesh)) + ": " + displayCounts);
+		OutputGP4PPDebugString("Steering Wheels: display objects of the cockpit " + meshType + " mesh at " + MemUtils::dwordToString(PtrToUlong(mesh)) + ": " + displayCounts);
 
-		return wheelObjects;
+		return meshObjects;
 	}
 
-	void showStaticObjects(BYTE* mesh, const ExternalWheelObjects& wheelObjects)
+	void showStaticObjects(BYTE* mesh, const ExternalMeshObjects& meshObjects)
 	{
 		// Once per mesh and draw: only the static objects
 		if (find(drawnMeshes.begin(), drawnMeshes.end(), mesh) != drawnMeshes.end())
@@ -3273,7 +3394,7 @@ namespace SteeringWheels
 
 		hideAllObjects(mesh);
 
-		for (int objectIndex : wheelObjects.statics)
+		for (int objectIndex : meshObjects.statics)
 		{
 			SetObjectVisibleFunc(mesh, 1, objectIndex);
 		}
@@ -3281,9 +3402,9 @@ namespace SteeringWheels
 		drawnMeshes.push_back(mesh);
 	}
 
-	void setStaticObjects(BYTE* mesh, const ExternalWheelObjects& wheelObjects, bool visible)
+	void setStaticObjects(BYTE* mesh, const ExternalMeshObjects& meshObjects, bool visible)
 	{
-		for (int objectIndex : wheelObjects.statics)
+		for (int objectIndex : meshObjects.statics)
 		{
 			SetObjectVisibleFunc(mesh, visible ? 1 : 0, objectIndex);
 		}
@@ -3298,39 +3419,70 @@ namespace SteeringWheels
 	}
 
 	// The LCD objects, only in the draw without the track shadow, as the cockpit draws them in its lit pass
-	void showLcdObjects(BYTE* mesh, const ExternalWheelObjects& wheelObjects, bool visible)
+	void showLcdObjects(BYTE* mesh, const ExternalMeshObjects& meshObjects, bool visible)
 	{
-		for (int objectIndex : wheelObjects.lcds)
+		for (int objectIndex : meshObjects.lcds)
 		{
 			showObject(mesh, objectIndex, visible);
 		}
 	}
 
-	// Rev and flag lights, gears and displays: what GP4 draws without the light map in the cockpit
-	void hideLitObjects(BYTE* mesh, const ExternalWheelObjects& wheelObjects)
+	// The LED GP4 lights for the difficulty (DashWriteLedIndex, SetLedIndex): Rookie LED05 ... Ace LED01, -1 for none
+	int litLed()
+	{
+		int difficulty = MemUtils::addressToValue<WORD>(difficultyLevel);
+
+		return difficulty >= 0 && difficulty < NUM_LEDS ? NUM_LEDS - 1 - difficulty : -1;
+	}
+
+	// The lit LED's off object, in every draw of the car: the cockpit swaps it for the on one
+	void hideLitLedOff(BYTE* mesh, const ExternalMeshObjects& meshObjects)
+	{
+		int led = litLed();
+
+		if (led != -1)
+		{
+			showObject(mesh, meshObjects.ledOff[led], false);
+		}
+	}
+
+	// Rev and flag lights, gears, displays, LEDs and opposition spread: what GP4 draws without the light map in the cockpit
+	void hideLitObjects(BYTE* mesh, const ExternalMeshObjects& meshObjects)
 	{
 		for (int side = 0; side < 2; side++)
 		{
 			for (int light = 0; light < NUM_REV_LIGHTS; light++)
 			{
-				showObject(mesh, wheelObjects.revOn[side][light], false);
+				showObject(mesh, meshObjects.revOn[side][light], false);
 			}
 
 			for (int light = 0; light < NUM_FLAG_LIGHTS; light++)
 			{
-				showObject(mesh, wheelObjects.flagOn[side][light], false);
+				showObject(mesh, meshObjects.flagOn[side][light], false);
 			}
 		}
 
 		for (int gear = 0; gear < NUM_GEARS; gear++)
 		{
-			showObject(mesh, wheelObjects.gears[gear], false);
+			showObject(mesh, meshObjects.gears[gear], false);
 		}
 
-		for (const pair<int, int>& display : wheelObjects.displays)
+		for (const pair<int, int>& display : meshObjects.displays)
 		{
 			showObject(mesh, display.second, false);
 		}
+
+		for (int led = 0; led < NUM_LEDS; led++)
+		{
+			showObject(mesh, meshObjects.ledOn[led], false);
+		}
+
+		for (int spread = 0; spread < NUM_OPPOSITION_SPREADS; spread++)
+		{
+			showObject(mesh, meshObjects.oppositionSpreads[spread], false);
+		}
+
+		hideLitLedOff(mesh, meshObjects);
 	}
 
 	void drawWheelMesh(BYTE* device, BYTE* mesh)
@@ -3511,7 +3663,7 @@ namespace SteeringWheels
 		*MemUtils::addressToPtr<DWORD>(advCarShaderLightMapPass) = lightMapPass;
 	}
 
-	void showRevLights(BYTE* mesh, const ExternalWheelObjects& wheelObjects, BYTE* car)
+	void showRevLights(BYTE* mesh, const ExternalMeshObjects& meshObjects, BYTE* car)
 	{
 		// Per car, as cars sharing a mesh have their own revs
 		int numLit = (int)field<BYTE>(car, CAR_REV_LIGHTS) - 1;
@@ -3520,7 +3672,7 @@ namespace SteeringWheels
 		{
 			for (int side = 0; side < 2; side++)
 			{
-				showObject(mesh, wheelObjects.revOn[side][light], light < numLit);
+				showObject(mesh, meshObjects.revOn[side][light], light < numLit);
 			}
 		}
 	}
@@ -3577,7 +3729,7 @@ namespace SteeringWheels
 		return flash ? lights ^ flashing : lights;
 	}
 
-	void showDashObjects(BYTE* mesh, const ExternalWheelObjects& wheelObjects, int carIndex)
+	void showDashObjects(BYTE* mesh, const ExternalMeshObjects& meshObjects, int carIndex)
 	{
 		BYTE* data = carDynamicData.empty() ? NULL : carDynamicData[carIndex];
 		int lights = data != NULL ? flagLights(data) : 0;
@@ -3589,15 +3741,34 @@ namespace SteeringWheels
 			{
 				int bit = 1 << (light * 2 + side);
 
-				showObject(mesh, wheelObjects.flagOn[side][light], (lights & bit) != 0);
+				showObject(mesh, meshObjects.flagOn[side][light], (lights & bit) != 0);
 			}
 		}
 
 		// Only the current gear, as in UpdateDisplayObjects
 		for (int gearIndex = 0; gearIndex < NUM_GEARS; gearIndex++)
 		{
-			showObject(mesh, wheelObjects.gears[gearIndex], gearIndex == gear);
+			showObject(mesh, meshObjects.gears[gearIndex], gearIndex == gear);
 		}
+	}
+
+	// Race settings the cockpit shows on every car: the difficulty LED and the opposition spread (DashWriteOppositionSpread, capped at 2)
+	void showRaceSettings(BYTE* mesh, const ExternalMeshObjects& meshObjects)
+	{
+		int led = litLed();
+		int spread = min(MemUtils::addressToValue<WORD>(oppositionSpread) & 0xf, NUM_OPPOSITION_SPREADS - 1);
+
+		for (int index = 0; index < NUM_LEDS; index++)
+		{
+			showObject(mesh, meshObjects.ledOn[index], index == led);
+		}
+
+		for (int index = 0; index < NUM_OPPOSITION_SPREADS; index++)
+		{
+			showObject(mesh, meshObjects.oppositionSpreads[index], index == spread);
+		}
+
+		hideLitLedOff(mesh, meshObjects);
 	}
 
 	int bestLapPosition(BYTE* data)
@@ -3814,9 +3985,9 @@ namespace SteeringWheels
 		}
 	}
 
-	void showDisplays(BYTE* mesh, const ExternalWheelObjects& wheelObjects, int carIndex)
+	void showDisplays(BYTE* mesh, const ExternalMeshObjects& meshObjects, int carIndex)
 	{
-		if (wheelObjects.displays.empty())
+		if (meshObjects.displays.empty())
 		{
 			return;
 		}
@@ -3830,14 +4001,14 @@ namespace SteeringWheels
 			litDisplays(data, carIndex, lit);
 		}
 
-		for (const pair<int, int>& display : wheelObjects.displays)
+		for (const pair<int, int>& display : meshObjects.displays)
 		{
 			showObject(mesh, display.second, lit[display.first]);
 		}
 	}
 
-	// UseCockpitDash, for the fit: the whole dash, no track shadow, the cockpit's object states left as they were
-	void drawExternalDash(BYTE* device, BYTE* shader, BYTE* mesh, const D3DMATRIX& world)
+	// UseCockpitDash: the dash at rest, no track shadow, the cockpit's object states left as they were
+	void drawExternalDash(BYTE* device, BYTE* shader, BYTE* mesh, BYTE* wheelMesh, BYTE* car, int carIndex, int lightMapTexture, const D3DMATRIX& world)
 	{
 		DWORD numObjects = mesh != NULL ? field<DWORD>(mesh, MESH_NUM_OBJECTS) : 0;
 
@@ -3846,19 +4017,120 @@ namespace SteeringWheels
 			return;
 		}
 
+		const ExternalMeshObjects& dashObjects = findExternalMeshObjects(mesh, wheelMesh);
 		vector<bool> drawn(numObjects);
 
 		for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
 		{
 			drawn[objectIndex] = objectDrawn(mesh, (int)objectIndex);
-			SetObjectVisibleFunc(mesh, 1, (int)objectIndex);
 		}
+
+		// At rest, as the cockpit with nothing lit: its own slot objects hidden but the statics
+		for (int objectIndex : dashObjects.slots)
+		{
+			SetObjectVisibleFunc(mesh, 0, objectIndex);
+		}
+
+		for (int objectIndex : dashObjects.statics)
+		{
+			SetObjectVisibleFunc(mesh, 1, objectIndex);
+		}
+
+		// An LCD of its own, always on in the cockpit (ResetDisplayObjects)
+		for (int objectIndex : dashObjects.lcds)
+		{
+			SetObjectVisibleFunc(mesh, 1, objectIndex);
+		}
+
+		// Its own lights, gear and displays for this car, as on the wheel
+		showRevLights(mesh, dashObjects, car);
+		showDashObjects(mesh, dashObjects, carIndex);
+		showDisplays(mesh, dashObjects, carIndex);
+		showRaceSettings(mesh, dashObjects);
 
 		MeshSetTransformFunc(mesh, &world, -1);
 		MeshUpdateTransformsFunc(mesh, -1, 0);
 
-		field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
-		drawWheelMesh(device, mesh);
+		if (wheelLightMapPatched && lightMapTexture != -1)
+		{
+			// As the 3D wheel: the lit objects (its own lit slot objects and its LCD) drawn on their own without the track shadow, all
+			// others with it. Unlike GP4's cockpit, whose second pass also draws the objects without a slot again, unshadowed
+			vector<bool> visible(numObjects);
+			vector<int> litObjects;
+			vector<int> advancedObjects;
+			BYTE* advancedShader = GetShaderFunc(ADVANCED_CAR_SHADER);
+
+			for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
+			{
+				visible[objectIndex] = objectDrawn(mesh, (int)objectIndex);
+			}
+
+			// The LCD slot is in both lists: taken once
+			for (const vector<int>* list : { &dashObjects.litSlots, &dashObjects.lcds })
+			{
+				for (int objectIndex : *list)
+				{
+					if (visible[objectIndex])
+					{
+						litObjects.push_back(objectIndex);
+						visible[objectIndex] = false;
+					}
+				}
+			}
+
+			for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
+			{
+				if (visible[objectIndex] && advancedShader != NULL && GetObjectShaderFunc(mesh, (int)objectIndex) == advancedShader)
+				{
+					advancedObjects.push_back((int)objectIndex);
+				}
+			}
+
+			// The unlit ones with the car's track shadow, projected in car space as on the wheel (externalLightMapMatrix, set for this car)
+			for (int objectIndex : litObjects)
+			{
+				SetObjectVisibleFunc(mesh, 0, objectIndex);
+			}
+
+			field<int>(shader, SHADER_LIGHT_MAP) = lightMapTexture;
+			externalLightMapPass = true;
+
+			drawWheelMesh(device, mesh);
+
+			externalLightMapPass = false;
+			field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
+
+			// The advanced car shader objects darkened by it too
+			if (wheelShaderFlushPatched && !advancedObjects.empty())
+			{
+				hideAllObjects(mesh);
+
+				for (int objectIndex : advancedObjects)
+				{
+					SetObjectVisibleFunc(mesh, 1, objectIndex);
+				}
+
+				drawShadowPass(device, mesh, advancedObjects, lightMapTexture, true);
+			}
+
+			// Then the lit ones on their own, without it
+			if (!litObjects.empty())
+			{
+				hideAllObjects(mesh);
+
+				for (int objectIndex : litObjects)
+				{
+					SetObjectVisibleFunc(mesh, 1, objectIndex);
+				}
+
+				drawWheelMesh(device, mesh);
+			}
+		}
+		else
+		{
+			field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
+			drawWheelMesh(device, mesh);
+		}
 
 		for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
 		{
@@ -3937,7 +4209,7 @@ namespace SteeringWheels
 				*MemUtils::addressToPtr<DWORD>(advCarShaderLightMapPass) = 0;
 			}
 
-			const ExternalWheelObjects& wheelObjects = findExternalWheelObjects(mesh);
+			const ExternalMeshObjects& wheelObjects = findExternalMeshObjects(mesh);
 			int lightMapTexture = field<int>(car, CAR_WHEEL_TEXTURE);	// the car's track shadow, not yet replaced by the flat wheel textures
 
 			showStaticObjects(mesh, wheelObjects);
@@ -3983,6 +4255,8 @@ namespace SteeringWheels
 						showObject(mesh, objectIndex, find(wheelObjects.advancedStatics.begin(), wheelObjects.advancedStatics.end(), objectIndex) != wheelObjects.advancedStatics.end());
 					}
 
+					hideLitLedOff(mesh, wheelObjects);
+
 					drawShadowPass(device, mesh, wheelObjects.advancedStatics, lightMapTexture, true);
 				}
 
@@ -3997,6 +4271,7 @@ namespace SteeringWheels
 				showRevLights(mesh, wheelObjects, car);
 				showDashObjects(mesh, wheelObjects, carIndex);
 				showDisplays(mesh, wheelObjects, carIndex);
+				showRaceSettings(mesh, wheelObjects);
 				showLcdObjects(mesh, wheelObjects, true);
 
 				drawWheelMesh(device, mesh);
@@ -4010,6 +4285,7 @@ namespace SteeringWheels
 				showRevLights(mesh, wheelObjects, car);
 				showDashObjects(mesh, wheelObjects, carIndex);
 				showDisplays(mesh, wheelObjects, carIndex);
+				showRaceSettings(mesh, wheelObjects);
 				showLcdObjects(mesh, wheelObjects, true);
 
 				drawWheelMesh(device, mesh);
@@ -4019,13 +4295,13 @@ namespace SteeringWheels
 
 			if (useCockpitDash)
 			{
-				drawExternalDash(device, shader, externalDashMesh(cockpit, carIndex), externalDashMatrix(car, team));
+				drawExternalDash(device, shader, externalDashMesh(cockpit, carIndex), mesh, car, carIndex, lightMapTexture, externalDashMatrix(car, team, carIndex));
 			}
 
 			// Only the viewed car's wheel, and not in the cockpit, where GP4 draws the LCD itself
 			if (externalLcd && carIndex == viewedCar() && MemUtils::addressToValue<BYTE>(currentCamera) != CAMERA_COCKPIT)
 			{
-				drawExternalLcd(device, mesh, world, carIndex);
+				drawExternalLcd(device, mesh, useCockpitDash ? externalDashMesh(cockpit, carIndex) : NULL, world, carIndex);
 			}
 
 			meshCars[numMeshCars] = car;
@@ -4176,71 +4452,120 @@ namespace SteeringWheels
 		return folder + "\\{language}.pos";
 	}
 
+	// A setting of [ExternalCockpits], or its GP4++ 2.3 name in [ExternalSteeringWheels] (UseCockpitMesh, CockpitMeshScale) when only that is set
+	IniValue& externalCockpitSetting(IniFile& iniSettings, const string& key, const string& oldKey = "")
+	{
+		if (!oldKey.empty() && !iniSettings.hasKey(EXTERNAL_COCKPIT_SECTION, key) && iniSettings.hasKey(externalSettings.section, oldKey))
+		{
+			OutputGP4PPDebugString("[" + externalSettings.section + "] " + oldKey + " has moved to [" + EXTERNAL_COCKPIT_SECTION + "] " + key + ", still read from its old place");
+
+			return iniSettings[externalSettings.section][oldKey];
+		}
+
+		return iniSettings[EXTERNAL_COCKPIT_SECTION][key];
+	}
+
 	void LoadSettings(IniFile iniSettings, string basePath)
 	{
 		loadAssetSettings(iniSettings, externalSettings);
 
 		try
 		{
-			useCockpitMesh = iniSettings[externalSettings.section]["UseCockpitMesh"].getAs<bool>();
+			useCockpitMesh = externalCockpitSetting(iniSettings, "UseCockpitWheel", "UseCockpitMesh").getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("UseCockpitMesh " + externalSettings.name + ": " + (useCockpitMesh ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString("UseCockpitWheel " + EXTERNAL_COCKPIT_NAME + ": " + (useCockpitMesh ? "Enabled" : "Disabled"));
 
 		try
 		{
-			cockpitMeshScale = iniSettings[externalSettings.section]["CockpitMeshScale"].getAs<float>();
+			cockpitMeshScale = externalCockpitSetting(iniSettings, "WheelScale", "CockpitMeshScale").getAs<float>();
 		}
 		catch (exception ex) {}
 
 		if (!(cockpitMeshScale > 0.0f))
 		{
-			OutputGP4PPDebugString("Invalid CockpitMeshScale " + to_string(cockpitMeshScale) + ", using default");
+			OutputGP4PPDebugString("Invalid WheelScale " + to_string(cockpitMeshScale) + ", using default");
 
 			cockpitMeshScale = DEFAULT_COCKPIT_MESH_SCALE;
 		}
 
-		OutputGP4PPDebugString("CockpitMeshScale " + externalSettings.name + ": " + to_string(cockpitMeshScale));
+		OutputGP4PPDebugString("WheelScale " + EXTERNAL_COCKPIT_NAME + ": " + to_string(cockpitMeshScale));
 
 		try
 		{
-			externalLcd = iniSettings[externalSettings.section]["ShowLCD"].getAs<bool>();
+			externalLcd = externalCockpitSetting(iniSettings, "ShowLCD").getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("ShowLCD " + externalSettings.name + ": " + (externalLcd ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString("ShowLCD " + EXTERNAL_COCKPIT_NAME + ": " + (externalLcd ? "Enabled" : "Disabled"));
 
 		// Drawn with the 3D external wheels only
 		try
 		{
-			useCockpitDash = useCockpitMesh && iniSettings[externalSettings.section]["UseCockpitDash"].getAs<bool>();
+			useCockpitDash = useCockpitMesh && externalCockpitSetting(iniSettings, "UseCockpitDash").getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("UseCockpitDash " + externalSettings.name + ": " + (useCockpitDash ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString("UseCockpitDash " + EXTERNAL_COCKPIT_NAME + ": " + (useCockpitDash ? "Enabled" : "Disabled"));
+
+		// The dash's own scale, around its origin; the dash's offset from the wheel stays at the wheel's scale
+		cockpitDashScale = cockpitMeshScale;
 
 		try
 		{
-			glovesPosition = iniSettings[externalSettings.section]["GlovesPosition"].getAs<bool>();
+			float dashScale = externalCockpitSetting(iniSettings, "DashScale").getAs<float>();
+
+			if (dashScale > 0.0f)
+			{
+				cockpitDashScale = dashScale;
+			}
+			else
+			{
+				OutputGP4PPDebugString("Invalid DashScale " + to_string(dashScale) + ", using WheelScale");
+			}
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("GlovesPosition " + externalSettings.name + ": " + (glovesPosition ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString("DashScale " + EXTERNAL_COCKPIT_NAME + ": " + to_string(cockpitDashScale));
 
-		if (glovesPosition)
+		if (useCockpitDash)
 		{
-			string iniFileName = "Gloves.ini";
+			try
+			{
+				cockpitDashPosition = externalCockpitSetting(iniSettings, "DashPosition").getAs<bool>();
+			}
+			catch (exception ex) {}
+		}
+
+		OutputGP4PPDebugString("DashPosition " + EXTERNAL_COCKPIT_NAME + ": " + (cockpitDashPosition ? "Enabled" : "Disabled"));
+
+		try
+		{
+			glovesPosition = externalCockpitSetting(iniSettings, "GlovesPosition").getAs<bool>();
+		}
+		catch (exception ex) {}
+
+		OutputGP4PPDebugString("GlovesPosition " + EXTERNAL_COCKPIT_NAME + ": " + (glovesPosition ? "Enabled" : "Disabled"));
+
+		// One per-car file for both positions
+		if (glovesPosition || cockpitDashPosition)
+		{
+			string iniFileName = "ExternalCockpits.ini";
 
 			try
 			{
-				iniFileName = iniSettings[externalSettings.section]["GlovesIni"].getString();
+				iniFileName = externalCockpitSetting(iniSettings, "Ini").getString();
 			}
 			catch (exception ex) {}
 
-			glovesPosition = glovesIni.load(basePath + iniFileName);
+			bool loaded = externalCockpitIni.load(basePath + iniFileName);
 
-			OutputGP4PPDebugString((glovesPosition ? "Loaded " : "Failed to open ") + externalSettings.name + " Gloves INI: " + iniFileName);
+			// Without the file neither has positions: the gloves stay where GP4 puts them, the dashes keep CptDashPos or GP4's offset
+			glovesPosition = glovesPosition && loaded;
+			cockpitDashPosition = cockpitDashPosition && loaded;
+
+			OutputGP4PPDebugString((loaded ? "Loaded " : "Failed to open ") + EXTERNAL_COCKPIT_NAME + " INI: " + iniFileName);
 		}
 
 		try
@@ -4374,11 +4699,14 @@ namespace SteeringWheels
 		}
 	}
 
-	// [Gloves<n>] Position = x, y, z, offsets from GP4's glove position, read once the car count is known
-	bool loadGlovesOffsets()
+	// [ExternalCockpits<n>] <key> = x, y, z per car, read once the car count is known; returns how many cars have one.
+	// GlovesPosition: offset from GP4's glove position. DashPosition: the dash on the cockpit's base (GP4's dash offset or
+	// GP4 Tweaker's CptDashPos); cars without one get GP4's default dash offset
+	int loadCarPositions(const string& key, const string& label, vector<CarPosition>& positions)
 	{
-		glovesOffsets.assign(numCars, GlovesOffset{ false, 0.0f, 0.0f, 0.0f });
-		numGlovesCars = 0;
+		int numSet = 0;
+
+		positions.assign(numCars, CarPosition{ false, 0.0f, 0.0f, 0.0f });
 
 		for (int carIndex = 0; carIndex < numCars; carIndex++)
 		{
@@ -4386,7 +4714,7 @@ namespace SteeringWheels
 
 			try
 			{
-				position = glovesIni["Gloves" + to_string(carIndex + 1)]["Position"].getVectorAs<float>();
+				position = externalCockpitIni[EXTERNAL_COCKPIT_SECTION + to_string(carIndex + 1)][key].getVectorAs<float>();
 			}
 			catch (exception ex) {}
 
@@ -4397,17 +4725,17 @@ namespace SteeringWheels
 
 			if (position.size() != 3)
 			{
-				OutputGP4PPDebugString("Steering Wheels: " + carName(carIndex) + " invalid gloves position, needs x, y, z");
+				OutputGP4PPDebugString("Steering Wheels: " + carName(carIndex) + " invalid " + label + ", needs x, y, z");
 				continue;
 			}
 
-			glovesOffsets[carIndex] = { true, position[0], position[1], position[2] };
-			numGlovesCars++;
+			positions[carIndex] = { true, position[0], position[1], position[2] };
+			numSet++;
 
-			OutputGP4PPDebugString("Steering Wheels: " + carName(carIndex) + " gloves offset " + to_string(position[0]) + ", " + to_string(position[1]) + ", " + to_string(position[2]));
+			OutputGP4PPDebugString("Steering Wheels: " + carName(carIndex) + " " + label + " " + to_string(position[0]) + ", " + to_string(position[1]) + ", " + to_string(position[2]));
 		}
 
-		return numGlovesCars > 0;
+		return numSet;
 	}
 
 	void ApplyPatches()
@@ -4480,7 +4808,7 @@ namespace SteeringWheels
 					readDynamicDataCount();
 				}
 
-				bool glovesOffsetsLoaded = glovesPosition && loadGlovesOffsets();
+				bool glovesOffsetsLoaded = glovesPosition && (numGlovesCars = loadCarPositions("GlovesPosition", "gloves offset", glovesOffsets)) > 0;
 
 				// GP4's gloves and arms on the 3D wheels, without it those cars skip the flat renderer, and the glove positions of every car
 				if (useCockpitMesh || glovesOffsetsLoaded)
@@ -4527,6 +4855,13 @@ namespace SteeringWheels
 				if (glovesPosition)
 				{
 					OutputGP4PPDebugString("Steering Wheels: gloves position for " + to_string(numGlovesCars) + " car(s) : " + string(glovesOffsetsLoaded && glovesPatched ? "Applied" : "Not applied"));
+				}
+
+				if (cockpitDashPosition)
+				{
+					numDashPositionCars = loadCarPositions("DashPosition", "cockpit dash position", dashPositions);
+
+					OutputGP4PPDebugString("Steering Wheels: cockpit dash position for " + to_string(numDashPositionCars) + " car(s), GP4's default for the others");
 				}
 
 				externalPatched = true;

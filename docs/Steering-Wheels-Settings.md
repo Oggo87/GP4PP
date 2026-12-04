@@ -3,6 +3,7 @@
 These sections contain entries to give each team, or each car, its own steering wheel and cockpit dash. GP4 normally uses a single steering wheel for everyone: one texture (`stwheel.tex`) for the external steering wheels of all cars, and one mesh (`cockpit_wheel.gp4`) for the steering wheel seen from the cockpit view. Likewise, a single mesh (`cockpit_dash.gp4`) is used for the dash of every car.
 
 * [ExternalSteeringWheels](#ExternalSteeringWheels)
+* [ExternalCockpits](#ExternalCockpits)
 * [CockpitSteeringWheels](#CockpitSteeringWheels)
 * [CockpitDashes](#CockpitDashes)
 * [CockpitLCD](#CockpitLCD)
@@ -16,11 +17,13 @@ PerTeam = false
 PerDriver = false
 AutoName = true
 FileName = 
-UseCockpitMesh = false
-CockpitMeshScale = 0.7
+
+[ExternalCockpits]
+UseCockpitWheel = false
+WheelScale = 0.7
 ShowLCD = false
 GlovesPosition = false
-GlovesIni = Gloves.ini
+Ini = ExternalCockpits.ini
 
 [CockpitSteeringWheels]
 PerTeam = false
@@ -52,7 +55,7 @@ Colour = 0, 0, 0
 Ini = LCD.ini
 ```
 
-All sections work the same way and are independent of each other. All are disabled by default, and GP4's own steering wheels and dash are used.
+All sections work the same way and are independent of each other, except [ExternalCockpits](#ExternalCockpits), which has no files of its own and only shows the cockpit meshes in the external views. All are disabled by default, and GP4's own steering wheels and dash are used.
 
 A section is enabled when:
 
@@ -65,9 +68,15 @@ Every car is handled individually: the file name decides whether two cars share 
 
 Per-team or per-car textures for the external steering wheels, i.e. the steering wheels seen on the cars from any external camera, TV camera or replay.
 
-The textures are loaded together with GP4's own `stwheel.tex`, from the same `cars` folder. Only the texture changes: all cars share GP4's external steering wheel geometry.
+The textures are loaded together with GP4's own `stwheel.tex`, from the same `cars` folder. Only the texture changes: all cars share GP4's external steering wheel geometry. While [UseCockpitWheel](#UseCockpitWheel) is enabled, the textures are only used for GP4's gloves and arms.
 
-### UseCockpitMesh
+## ExternalCockpits
+
+Options for the cockpit seen from any external camera, TV camera or replay: the cockpit steering wheel and dash meshes drawn on the cars, the LCD text and the per-car positions of the gloves.
+
+Up to GP4++ 2.3.1, `UseCockpitWheel` and `WheelScale` were `UseCockpitMesh` and `CockpitMeshScale` in [ExternalSteeringWheels](#ExternalSteeringWheels). The old names are still read from there when `[ExternalCockpits]` does not set the new ones, and the log notes they have moved.
+
+### UseCockpitWheel
 
 When enabled, the external steering wheels are drawn in 3D with the cockpit steering wheel mesh, instead of GP4's flat textured steering wheel. Only the objects the cockpit view shows when nothing is lit are always shown: `steering_wheel`, `Warning_off`, `LED01_off` to `LED05_off` and the `Water_T_on`, `Fuel_F_on` and `Lap_L_on` labels, together with each car's own:
 
@@ -92,28 +101,32 @@ Track shadows, such as those of trees and bridges, darken the 3D external steeri
 
 When GP4 Tweaker's `SteerPos` tweak is enabled, the 3D external steering wheels use the per-car position set in GP4 Tweaker, the same as the flat steering wheels.
 
-When `UseCockpitMesh` is enabled, every [CockpitSteeringWheels](#CockpitSteeringWheels) setting applies to both the cockpit and the external steering wheels: each car's external steering wheel is the same mesh it has in the cockpit view, per team or per car when enabled (`PerTeam`, `PerDriver`, `AutoName`, `FileName`), the default `cockpit_wheel.gp4` otherwise. `PerTeam`, `PerDriver`, `AutoName` and `FileName` of this section only choose the flat external steering wheel textures; while `UseCockpitMesh` is enabled all cars use the 3D steering wheel, so those textures are only used for the gloves and arms.
+When `UseCockpitWheel` is enabled, every [CockpitSteeringWheels](#CockpitSteeringWheels) setting applies to both the cockpit and the external steering wheels: each car's external steering wheel is the same mesh it has in the cockpit view, per team or per car when enabled (`PerTeam`, `PerDriver`, `AutoName`, `FileName`), the default `cockpit_wheel.gp4` otherwise. `PerTeam`, `PerDriver`, `AutoName` and `FileName` of [ExternalSteeringWheels](#ExternalSteeringWheels) only choose the flat external steering wheel textures; while `UseCockpitWheel` is enabled all cars use the 3D steering wheel, so those textures are only used for the gloves and arms.
 
-### CockpitMeshScale
+### WheelScale
 
-Scale of the 3D external steering wheels, applied to the whole mesh around its rotation point. The cockpit steering wheel mesh is larger than GP4's flat steering wheel, and `0.7` matches it closely. Values of 0 or less are ignored and `0.7` is used instead. Used when `UseCockpitMesh` is enabled, and for the LCD text on the flat external steering wheels when [ShowLCD](#ShowLCD) is enabled.
+Scale of the 3D external steering wheels, applied to the whole mesh around its rotation point. The cockpit steering wheel mesh is larger than GP4's flat steering wheel, and `0.7` matches it closely. Values of 0 or less are ignored and `0.7` is used instead. Used when `UseCockpitWheel` is enabled, and for the LCD text on the flat external steering wheels when [ShowLCD](#ShowLCD) is enabled.
 
 ### ShowLCD
 
 When enabled, the LCD text is also shown on the external steering wheel of the car being viewed, from any external camera, TV camera or replay. It shows what the car's LCD would show in the cockpit view. Only the viewed car's steering wheel shows it. The [CockpitLCD](#CockpitLCD) settings apply: positions, font, colour and scale, per car included. While the player's car is in the pits and its LCD is shown this way, the pit menu can be navigated from that camera with the same controls as in the cockpit view.
 
-With `UseCockpitMesh` enabled, the text is shown on the 3D steering wheel when its mesh has an `LCD` object or when [AlwaysShow](#AlwaysShow) is enabled. On the flat steering wheels, the text is placed with the `LCD` object of the default `cockpit_wheel.gp4`, scaled by [CockpitMeshScale](#CockpitMeshScale); per-team or per-car `.pos` files can line it up with the screen on custom steering wheel textures. The text is shown on a flat steering wheel when the car's cockpit steering wheel has an `LCD` object, or when [AlwaysShow](#AlwaysShow) is enabled.
+With `UseCockpitWheel` enabled, the text is shown on the 3D steering wheel when its mesh has an `LCD` object or when [AlwaysShow](#AlwaysShow) is enabled. On the flat steering wheels, the text is placed with the `LCD` object of the default `cockpit_wheel.gp4`, scaled by [WheelScale](#WheelScale); per-team or per-car `.pos` files can line it up with the screen on custom steering wheel textures. The text is shown on a flat steering wheel when the car's cockpit steering wheel has an `LCD` object, or when [AlwaysShow](#AlwaysShow) is enabled.
 
-### GlovesPosition and GlovesIni
+### GlovesPosition
 
-When `GlovesPosition` is enabled, each car can move GP4's gloves on its external steering wheel, flat or 3D, to match its own steering wheel. The front ends of the arms (the wrists) move with the gloves, while the shoulders stay where they are. The positions are read from the INI file named by `GlovesIni` (default `Gloves.ini`), located in the same folder as the main `GP4PP.ini` file. It contains one section per car, named sequentially `Gloves1` to `Gloves22` (as `{driverindex}`), each with a `Position` entry:
+When `GlovesPosition` is enabled, each car can move GP4's gloves on its external steering wheel, flat or 3D, to match its own steering wheel. The front ends of the arms (the wrists) move with the gloves, while the shoulders stay where they are. The positions are read from the `GlovesPosition` entry of each car's section in the [Ini](#Ini) file:
 
 ```ini
-[Gloves1]
-Position = 0.0, 0.0, 0.0
+[ExternalCockpits1]
+GlovesPosition = 0.0, 0.0, 0.0
 ```
 
-`Position` is an offset in metres from GP4's own glove position, given for the right glove; the left glove gets the same offset mirrored: a positive `x` moves the gloves apart, a positive `y` moves them up and a positive `z` moves them forward, away from the driver. The offset turns with the steering wheel. Cars without an entry keep GP4's glove position.
+`GlovesPosition` is an offset in metres from GP4's own glove position, given for the right glove; the left glove gets the same offset mirrored: a positive `x` moves the gloves apart, a positive `y` moves them up and a positive `z` moves them forward, away from the driver. The offset turns with the steering wheel. Cars without an entry keep GP4's glove position.
+
+### Ini
+
+The INI file with the per-car positions of [GlovesPosition](#GlovesPosition) (default `ExternalCockpits.ini`), located in the same folder as the main `GP4PP.ini` file. It is only read when `GlovesPosition` is enabled. It contains one section per car, named sequentially `ExternalCockpits1` to `ExternalCockpits22` (as `{driverindex}`). A car can leave out any entry, and then keeps its default. When the file cannot be opened, no car gets a position from it.
 
 ## CockpitSteeringWheels
 
@@ -133,7 +146,7 @@ When enabled, the unlit objects of the cockpit steering wheel use GP4's built-in
 
 Track shadows, such as those of trees and bridges, darken the unlit objects drawn with the advanced car shader, while the lit objects are not darkened, as in GP4.
 
-It applies to the default steering wheel as well as to the per-team and per-car ones, in the cockpit view and on the 3D external steering wheels (see [UseCockpitMesh](#UseCockpitMesh)). It does not need `PerTeam`, `PerDriver` or `FileName` to be set.
+It applies to the default steering wheel as well as to the per-team and per-car ones, in the cockpit view and on the 3D external steering wheels (see [UseCockpitWheel](#UseCockpitWheel)). It does not need `PerTeam`, `PerDriver` or `FileName` to be set.
 
 The advanced car shader does not support alpha-blending, so if the steering wheel mesh uses any alpha-blending textures on its unlit objects (for example, for cutouts or holes in the mesh), those parts appear fully opaque when this setting is enabled. It is intended to be used with full 3D steering wheel meshes that do not rely on alpha-blending.
 

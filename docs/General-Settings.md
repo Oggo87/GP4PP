@@ -92,4 +92,4 @@ The `StWheelAdvancedCarShader` and `StWheelAdvancedCarShaderMainOnly` settings w
 
 In a race, GP4 only shows the fuel laps of the player's car: when viewing another car's cockpit, its fuel laps are shown as `--.-`. When this setting is enabled, every car shows its own fuel laps, on the dash and steering wheel digits as well as on the LCD. Outside a race GP4 already shows every car's fuel laps, so nothing changes there.
 
-It also applies to the 3D external steering wheels (see [UseCockpitMesh](Steering-Wheels-Settings.md#UseCockpitMesh)), which otherwise show `--.-` for every car but the player's, as GP4's own dash does.
+It also applies to the 3D external steering wheels (see [UseCockpitWheel](Steering-Wheels-Settings.md#UseCockpitWheel)), which otherwise show `--.-` for every car but the player's, as GP4's own dash does.

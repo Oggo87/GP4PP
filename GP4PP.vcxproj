@@ -152,7 +152,7 @@
     <CopyFileToFolders Include="Ini\LCD.ini">
       <FileType>Document</FileType>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="Ini\Gloves.ini">
+    <CopyFileToFolders Include="Ini\ExternalCockpits.ini">
       <FileType>Document</FileType>
     </CopyFileToFolders>
     <None Include="docs\Assets-Settings.md" />

@@ -157,7 +157,7 @@
     <CopyFileToFolders Include="Ini\LCD.ini">
       <Filter>Ini</Filter>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="Ini\Gloves.ini">
+    <CopyFileToFolders Include="Ini\ExternalCockpits.ini">
       <Filter>Ini</Filter>
     </CopyFileToFolders>
   </ItemGroup>
