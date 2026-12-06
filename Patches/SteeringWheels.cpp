@@ -4,6 +4,8 @@
 #include "../Utils/D3DTypes.h"
 #include "../Utils/Tweaker.h"
 #include "../Utils/BGRA.h"
+#include "../Utils/GP4Mesh.h"
+#include "../Utils/GP4Cars.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include "../IniLib/IniLib.h"
 #include <algorithm>
@@ -68,16 +70,16 @@ namespace SteeringWheels
 	AssetSettings dashSettings = { "CockpitDashes", "Cockpit Dashes", "cockpits\\{teamname}\\cockpit_dash.gp4", "cockpits\\{teamname}_car{car}\\cockpit_dash.gp4", false, false, true, "", false };
 	const string EXTERNAL_COCKPIT_SECTION = "ExternalCockpits";	// [ExternalCockpits] in GP4PP.ini, [ExternalCockpits<n>] in its Ini
 	const string EXTERNAL_COCKPIT_NAME = "External Cockpits";	// for the log
-	bool useCockpitMesh = false;			// [ExternalCockpits] UseCockpitWheel (GP4++ 2.3: [ExternalSteeringWheels] UseCockpitMesh)
-	const float DEFAULT_COCKPIT_MESH_SCALE = 0.7f;
-	float cockpitMeshScale = DEFAULT_COCKPIT_MESH_SCALE;	// [ExternalCockpits] WheelScale (GP4++ 2.3: [ExternalSteeringWheels] CockpitMeshScale)
-	bool externalLcd = false;				// [ExternalCockpits] ShowLCD: LCD on the viewed car's external wheel, flat or 3D
+	bool useCockpitWheel = false;			// [ExternalCockpits] UseCockpitWheel (GP4++ 2.3: [ExternalSteeringWheels] UseCockpitMesh)
+	const float DEFAULT_WHEEL_SCALE = 0.7f;
+	float wheelScale = DEFAULT_WHEEL_SCALE;	// [ExternalCockpits] WheelScale (GP4++ 2.3: [ExternalSteeringWheels] CockpitMeshScale)
+	bool showLcd = false;					// [ExternalCockpits] ShowLCD: LCD on the viewed car's external wheel, flat or 3D
 	bool useCockpitDash = false;			// [ExternalCockpits] UseCockpitDash: the car's cockpit dash with its 3D external wheel
-	float cockpitDashScale = DEFAULT_COCKPIT_MESH_SCALE;	// [ExternalCockpits] DashScale: the external dash mesh's own scale, WheelScale when missing or 0 or less
+	float dashScale = DEFAULT_WHEEL_SCALE;	// [ExternalCockpits] DashScale: the external dash mesh's own scale, WheelScale when missing or 0 or less
 	bool advancedCarShader = false;			// [CockpitSteeringWheels] AdvancedCarShader: unlit objects on the advanced car shader, lit ones and the LCD on the cockpit shader
 	bool advancedCarShaderPatched = false;
 	bool glovesPosition = false;			// [ExternalCockpits] GlovesPosition: per-car glove and wrist offsets on the external wheels, flat or 3D
-	bool cockpitDashPosition = false;		// [ExternalCockpits] DashPosition: per-car external dash positions
+	bool dashPosition = false;				// [ExternalCockpits] DashPosition: per-car external dash positions
 	IniFile externalCockpitIni;				// [ExternalCockpits] Ini: [ExternalCockpits<n>] per car, read once the car count is known
 	bool lcdTextDepthPatched = false;
 	bool externalLcdPass = false;			// CGP4LCD::Draw runs for the external wheel
@@ -127,10 +129,6 @@ namespace SteeringWheels
 	// Car and team counts, read from GP4's code by readCarCounts()
 	int numCars = 0;
 	int numTeams = 0;
-
-	// Compare instruction closing the car creation loop of D3D_LoadCars: cmp ebx, <number of cars>
-	DWORD carLoopCompare = 0x0048d80f;
-	BYTE carLoopCompareBytes[] = { 0x83, 0xfb };
 
 	// Clamp of GetCarDynamicData to the last car physics data entry: cmp eax, <number of entries - 1>
 	DWORD dynamicDataClamp = 0x00408396;
@@ -260,23 +258,12 @@ namespace SteeringWheels
 	DWORD BackupTextureBasePath = 0x0044f5c0;
 	DWORD SetTextureBasePath = 0x0044f4f0;
 	DWORD RestoreTextureBasePath = 0x0044f5e0;
-	DWORD AllocateMesh = 0x00450cb0;
-	DWORD RemoveMesh = 0x00450e90;
-	DWORD LoadGP4MeshFile = 0x004569d0;
-	DWORD PrepareMesh = 0x00457810;
-	DWORD GetObjectIndexByName = 0x00457200;
-	DWORD SetObjectVisible = 0x00457660;
-	DWORD ApplyShaderToObject = 0x00457260;
-	DWORD GetShader = 0x0045ee70;
 	DWORD AssetFileExists = 0x0046af40;
-	DWORD MeshSetTransform = 0x004578c0;
-	DWORD MeshUpdateTransforms = 0x00457e70;
 	DWORD CockpitSetMeshTransforms = 0x0046fdc0;
 	DWORD DeviceGetRenderState = 0x0044d3b0;
 	DWORD DeviceQueueRenderState = 0x0044d290;
 	DWORD DeviceQueueTextureStageState = 0x0044d310;
 	DWORD CockpitDrawMeshes = 0x0046ff30;
-	DWORD GetObjectShader = 0x00457510;
 
 	// Track shadows on the advanced car shader objects of the steering wheels
 	DWORD wheelShaderFlushCall = 0x00460e47;	// CGP4SteeringWheelShader::Render: call FlushQueuedStates before its draw
@@ -308,24 +295,12 @@ namespace SteeringWheels
 	typedef void(__thiscall* BackupTextureBasePathType)(BYTE*);
 	typedef void(__thiscall* SetTextureBasePathType)(BYTE*, const char*);
 	typedef void(__thiscall* RestoreTextureBasePathType)(BYTE*);
-	typedef DWORD(__thiscall* AllocateMeshType)(BYTE*, int, int);
-	typedef void(__thiscall* RemoveMeshType)(BYTE*, DWORD);
-	typedef bool(__thiscall* LoadGP4MeshFileType)(BYTE*, const char*, int);
-	typedef void(__thiscall* PrepareMeshType)(BYTE*, int, int);
-	typedef DWORD(__thiscall* GetObjectIndexByNameType)(BYTE*, const char*);
-	typedef void(__thiscall* SetObjectVisibleType)(BYTE*, int, int);
-	typedef void(__thiscall* ApplyShaderToObjectType)(BYTE*, BYTE*, int, int);
-	typedef BYTE* (__cdecl* GetShaderType)(int);
 	typedef int(__stdcall* AssetFileExistsType)(char*, int);
-	typedef void(__thiscall* MeshSetTransformType)(BYTE*, const D3DMATRIX*, int);
-	typedef void(__thiscall* MeshUpdateTransformsType)(BYTE*, int, char);
 	typedef void(__thiscall* CockpitSetMeshTransformsType)(BYTE*, BYTE*, BYTE*);
-	typedef void(__thiscall* MeshDrawType)(BYTE*, int, void*, char);
 	typedef int(__thiscall* DeviceGetRenderStateType)(BYTE*, DWORD, DWORD*);
 	typedef int(__thiscall* DeviceQueueRenderStateType)(BYTE*, DWORD, DWORD);
 	typedef int(__thiscall* DeviceQueueTextureStageStateType)(BYTE*, DWORD, DWORD, DWORD);
 	typedef void(__thiscall* CockpitDrawMeshesType)(BYTE*, int);
-	typedef BYTE* (__thiscall* GetObjectShaderType)(BYTE*, int);
 
 	// Function Pointers
 	InitCarSteeringWheelsType InitCarSteeringWheelsFunc = (InitCarSteeringWheelsType)InitCarSteeringWheels;
@@ -349,23 +324,12 @@ namespace SteeringWheels
 	BackupTextureBasePathType BackupTextureBasePathFunc = (BackupTextureBasePathType)BackupTextureBasePath;
 	SetTextureBasePathType SetTextureBasePathFunc = (SetTextureBasePathType)SetTextureBasePath;
 	RestoreTextureBasePathType RestoreTextureBasePathFunc = (RestoreTextureBasePathType)RestoreTextureBasePath;
-	AllocateMeshType AllocateMeshFunc = (AllocateMeshType)AllocateMesh;
-	RemoveMeshType RemoveMeshFunc = (RemoveMeshType)RemoveMesh;
-	LoadGP4MeshFileType LoadGP4MeshFileFunc = (LoadGP4MeshFileType)LoadGP4MeshFile;
-	PrepareMeshType PrepareMeshFunc = (PrepareMeshType)PrepareMesh;
-	GetObjectIndexByNameType GetObjectIndexByNameFunc = (GetObjectIndexByNameType)GetObjectIndexByName;
-	SetObjectVisibleType SetObjectVisibleFunc = (SetObjectVisibleType)SetObjectVisible;
-	ApplyShaderToObjectType ApplyShaderToObjectFunc = (ApplyShaderToObjectType)ApplyShaderToObject;
-	GetShaderType GetShaderFunc = (GetShaderType)GetShader;
 	AssetFileExistsType AssetFileExistsFunc = (AssetFileExistsType)AssetFileExists;
-	MeshSetTransformType MeshSetTransformFunc = (MeshSetTransformType)MeshSetTransform;
-	MeshUpdateTransformsType MeshUpdateTransformsFunc = (MeshUpdateTransformsType)MeshUpdateTransforms;
 	CockpitSetMeshTransformsType CockpitSetMeshTransformsFunc = (CockpitSetMeshTransformsType)CockpitSetMeshTransforms;
 	DeviceGetRenderStateType DeviceGetRenderStateFunc = (DeviceGetRenderStateType)DeviceGetRenderState;
 	DeviceQueueRenderStateType DeviceQueueRenderStateFunc = (DeviceQueueRenderStateType)DeviceQueueRenderState;
 	DeviceQueueTextureStageStateType DeviceQueueTextureStageStateFunc = (DeviceQueueTextureStageStateType)DeviceQueueTextureStageState;
 	CockpitDrawMeshesType CockpitDrawMeshesFunc = (CockpitDrawMeshesType)CockpitDrawMeshes;
-	GetObjectShaderType GetObjectShaderFunc = (GetObjectShaderType)GetObjectShader;
 
 	// Structure offsets
 	const DWORD CAR_DRIVER_INDEX = 0x1c;
@@ -467,7 +431,6 @@ namespace SteeringWheels
 	const DWORD LCD_TEXT_ZBIAS = 2;				// 0..16, the depth-tested text stays in front of the LCD object it lies on
 	const float LCD_TEXT_SURFACE_OFFSET = 0.001f;	// world units towards the driver, against flickering on the surface
 	const float LCD_TEXT_MAX_DEPTH = 0.1f;			// world units: a guessed surface (main object, whole mesh) further from the origin plane of the mesh is a wrong reading, not used
-	const DWORD MESH_FILE_NAME = 0xa0;			// CGP4Mesh fileName_0xa0, char[128]
 	const DWORD LCD_LANGUAGE = 0x08;			// CGP4LCD LanguageData*
 	const DWORD LCD_GROUPS = 0x19c;				// CGP4LCD GP4ScreenObjectManager*[40]
 	const int LCD_NUM_GROUPS = 40;
@@ -570,33 +533,6 @@ namespace SteeringWheels
 	const BYTE COCKPIT_LIGHT_MAP_SHADER = 0x13;
 	const BYTE ADVANCED_CAR_SHADER = 0x12;
 	const DWORD SHADER_LIGHT_MAP = 0x60;
-	const DWORD MESH_DRAW = 0x10;				// CGP4Mesh vtable offset
-
-	const DWORD MESH_NUM_OBJECTS = 0x1b0;
-	const DWORD MESH_OBJECTS = 0x1b4;
-	const DWORD MESH_PREPARED = 0x1f8;
-	const DWORD MESH_PARENT_OBJECT = 0x1fc;
-	const DWORD MESH_OBJECT_SIZE = 0x34;
-	const DWORD MESH_OBJECT_DATA = 0x08;
-	const DWORD MESH_OBJECT_INDEX = 0x0c;
-	const DWORD OBJECT_DATA_STATES = 0x00;		// object data arrObjectState_0x0, CGP4MeshObjectState[]
-	const DWORD OBJECT_STATE_SIZE = 0x14;
-	const DWORD OBJECT_STATE_DRAWN = 0x08;
-	const DWORD OBJECT_DATA_FLAGS = 0x00;
-	const DWORD OBJECT_DATA_BOUNDS = 0x04;		// CGP4MeshObjectData arrBounds_0x4, OBJECT_BOUNDS_SIZE per object
-	const DWORD OBJECT_DATA_TRANSFORMS = 0x08;
-	const DWORD OBJECT_DATA_INFO = 0x18;		// CGP4MeshObjectData arrObjectInfo_0x18, OBJECT_INFO_SIZE per object
-	const DWORD OBJECT_BOUNDS_SIZE = 0x3c;
-	const DWORD OBJECT_BOUNDS_RADIUS = 0x04;	// bounding sphere radius, object space
-	const DWORD OBJECT_BOUNDS_MIN = 0x14;		// bounding box, object space
-	const DWORD OBJECT_BOUNDS_MAX = 0x20;
-	const DWORD OBJECT_INFO_SIZE = 0x88;
-	const DWORD OBJECT_INFO_MATRIX = 0x40;		// tMatrix_0x40, the object's transform from the mesh file, object to mesh space
-	const DWORD OBJECT_FLAGS_SIZE = 0x14;
-	const DWORD OBJECT_TRANSFORM_SIZE = 0x94;
-	const DWORD OBJECT_TRANSFORM_MATRIX = 0x4c;
-	const DWORD OBJECT_TRANSFORM_PARENT = 0x8c;
-	const DWORD MAX_MESH_OBJECTS = 0x10000;
 
 	// Cockpit object mapping: which mesh (0 = dash, 1 = wheel) and which object index
 	struct CockpitMapping
@@ -738,12 +674,6 @@ namespace SteeringWheels
 	int selectedSet = VANILLA;
 	vector<bool> selectionLogged;
 
-	template <typename T>
-	T& field(BYTE* base, DWORD offset)
-	{
-		return *reinterpret_cast<T*>(base + offset);
-	}
-
 	BYTE* carAt(int carIndex)
 	{
 		return MemUtils::addressToValue<BYTE*>(arrCars + carIndex * sizeof(DWORD));
@@ -830,7 +760,7 @@ namespace SteeringWheels
 
 	bool checkCallBytes(DWORD callAddress, const BYTE expected[5], const string& name)
 	{
-		if (memcmp(MemUtils::addressToPtr<BYTE>(callAddress), expected, 5) == 0)
+		if (MemUtils::bytesMatch(callAddress, expected, 5))
 		{
 			return true;
 		}
@@ -842,20 +772,11 @@ namespace SteeringWheels
 
 	bool readCarCounts()
 	{
-		BYTE* compare = MemUtils::addressToPtr<BYTE>(carLoopCompare);
+		int count = readNumCars();
 
-		if (memcmp(compare, carLoopCompareBytes, sizeof(carLoopCompareBytes)) != 0)
+		if (count == 0)
 		{
-			OutputGP4PPDebugString("Steering Wheels: unexpected bytes at " + MemUtils::dwordToString(carLoopCompare) + " (D3D_LoadCars car loop), patch not applied");
-			return false;
-		}
-
-		// The operand is a sign-extended byte
-		int count = static_cast<signed char>(compare[sizeof(carLoopCompareBytes)]);
-
-		if (count <= 0 || count % 2 != 0)
-		{
-			OutputGP4PPDebugString("Steering Wheels: unexpected car count " + to_string(count) + ", patch not applied");
+			OutputGP4PPDebugString("Steering Wheels: unexpected bytes or car count at " + MemUtils::dwordToString(CAR_LOOP_COMPARE) + " (D3D_LoadCars car loop), patch not applied");
 			return false;
 		}
 
@@ -881,7 +802,7 @@ namespace SteeringWheels
 	{
 		BYTE* clamp = MemUtils::addressToPtr<BYTE>(dynamicDataClamp);
 
-		if (memcmp(clamp, dynamicDataClampBytes, sizeof(dynamicDataClampBytes)) != 0)
+		if (!MemUtils::bytesMatch(dynamicDataClamp, dynamicDataClampBytes))
 		{
 			OutputGP4PPDebugString("Steering Wheels: unexpected bytes at " + MemUtils::dwordToString(dynamicDataClamp) + " (GetCarDynamicData), no gears and flags on the 3D external steering wheels");
 			return false;
@@ -908,8 +829,8 @@ namespace SteeringWheels
 	{
 		BYTE* add = MemUtils::addressToPtr<BYTE>(wheelIndexBlockAdd);
 
-		if (memcmp(add, wheelIndexBlockAddBytes, sizeof(wheelIndexBlockAddBytes)) != 0
-			|| memcmp(MemUtils::addressToPtr<BYTE>(wheelVertexUnlock), wheelVertexUnlockBytes, sizeof(wheelVertexUnlockBytes)) != 0)
+		if (!MemUtils::bytesMatch(wheelIndexBlockAdd, wheelIndexBlockAddBytes)
+			|| !MemUtils::bytesMatch(wheelVertexUnlock, wheelVertexUnlockBytes))
 		{
 			OutputGP4PPDebugString("Steering Wheels: unexpected bytes in DrawCarSteeringWheels, no gloves and arms on the 3D external steering wheels");
 			return false;
@@ -930,7 +851,7 @@ namespace SteeringWheels
 		DWORD vertexOffset = *reinterpret_cast<DWORD*>(vertexAdd + sizeof(wheelVertexBlockAddBytes));
 		DWORD vertexBlockSize = WHEEL_BLOCK_VERTICES * WHEEL_VERTEX_FLOATS * sizeof(float);
 
-		if (memcmp(vertexAdd, wheelVertexBlockAddBytes, sizeof(wheelVertexBlockAddBytes)) != 0 || vertexOffset != (offset / blockSize) * vertexBlockSize)
+		if (!MemUtils::bytesMatch(wheelVertexBlockAdd, wheelVertexBlockAddBytes) || vertexOffset != (offset / blockSize) * vertexBlockSize)
 		{
 			OutputGP4PPDebugString("Steering Wheels: unexpected vertex buffer size " + MemUtils::dwordToString(vertexOffset) + " in DrawCarSteeringWheels, no gloves and arms on the 3D external steering wheels");
 			return false;
@@ -953,19 +874,19 @@ namespace SteeringWheels
 
 	DWORD textureD3DPointer(BYTE* manager, int textureIndex)
 	{
-		if (manager == NULL || textureIndex < 0 || (DWORD)textureIndex >= field<DWORD>(manager, MANAGER_NUM_TEXTURES))
+		if (manager == NULL || textureIndex < 0 || (DWORD)textureIndex >= MemUtils::field<DWORD>(manager, MANAGER_NUM_TEXTURES))
 		{
 			return 0;
 		}
 
-		BYTE* textures = field<BYTE*>(manager, MANAGER_TEXTURES);
+		BYTE* textures = MemUtils::field<BYTE*>(manager, MANAGER_TEXTURES);
 
 		if (textures == NULL)
 		{
 			return 0;
 		}
 
-		return field<DWORD>(textures, textureIndex * TEXTURE_SIZE + TEXTURE_D3D_TEXTURE);
+		return MemUtils::field<DWORD>(textures, textureIndex * TEXTURE_SIZE + TEXTURE_D3D_TEXTURE);
 	}
 
 	void checkCarSlot(int carIndex, const CarSlot& slot)
@@ -978,8 +899,8 @@ namespace SteeringWheels
 			return;
 		}
 
-		int carTeam = field<int>(car, CAR_TEAM_INDEX);
-		int carInTeam = field<int>(car, CAR_TEAM_CAR);
+		int carTeam = MemUtils::field<int>(car, CAR_TEAM_INDEX);
+		int carInTeam = MemUtils::field<int>(car, CAR_TEAM_CAR);
 
 		if (carTeam != slot.team || carInTeam != slot.car)
 		{
@@ -1001,7 +922,7 @@ namespace SteeringWheels
 			return;
 		}
 
-		BYTE* manager = field<BYTE*>(device, DEVICE_MANAGER);
+		BYTE* manager = MemUtils::field<BYTE*>(device, DEVICE_MANAGER);
 
 		if (manager == NULL)
 		{
@@ -1011,8 +932,8 @@ namespace SteeringWheels
 		int defaultTextureIndex = MemUtils::addressToValue<int>(stWheelTextureIndex);
 
 		// Same texture manager settings InitCarSteeringWheels uses for stwheel.tga
-		DWORD textureResize = field<DWORD>(manager, MANAGER_TEXTURE_RESIZE);
-		field<DWORD>(manager, MANAGER_TEXTURE_RESIZE) = 0;
+		DWORD textureResize = MemUtils::field<DWORD>(manager, MANAGER_TEXTURE_RESIZE);
+		MemUtils::field<DWORD>(manager, MANAGER_TEXTURE_RESIZE) = 0;
 
 		BackupTextureBasePathFunc(manager);
 		SetTextureBasePathFunc(manager, MemUtils::addressToPtr<char>(stWheelTextureBasePath));
@@ -1055,7 +976,7 @@ namespace SteeringWheels
 
 		RestoreTextureBasePathFunc(manager);
 
-		field<DWORD>(manager, MANAGER_TEXTURE_RESIZE) = textureResize;
+		MemUtils::field<DWORD>(manager, MANAGER_TEXTURE_RESIZE) = textureResize;
 	}
 
 	void __cdecl initCarSteeringWheelsFunc(BYTE* device)
@@ -1093,7 +1014,7 @@ namespace SteeringWheels
 	void moveGloves(float* vertices, BYTE* car, const CarPosition& offset)
 	{
 		// GP4's glove transform without its translation: turned with the wheel, then with the car
-		D3DMATRIX rotation = matrixMultiply(matrixRotationZ(externalWheelAngle(car)), field<D3DMATRIX>(car, CAR_MATRIX));
+		D3DMATRIX rotation = matrixMultiply(matrixRotationZ(externalWheelAngle(car)), MemUtils::field<D3DMATRIX>(car, CAR_MATRIX));
 		float left[3], right[3];
 
 		// The left glove is the right one mirrored in the wheel's X
@@ -1123,19 +1044,19 @@ namespace SteeringWheels
 		}
 
 		float maxDistance = MemUtils::addressToValue<float>(stWheelMaxDistance);
-		DWORD numEntries = field<DWORD>(lodManager, LOD_NUM_ENTRIES);
+		DWORD numEntries = MemUtils::field<DWORD>(lodManager, LOD_NUM_ENTRIES);
 		BYTE* entry = lodManager + LOD_ENTRIES;
 
 		for (DWORD entryIndex = 0; entryIndex < numEntries; entryIndex++, entry += LOD_ENTRY_SIZE)
 		{
-			int carIndex = field<int>(entry, LOD_ENTRY_CAR);
+			int carIndex = MemUtils::field<int>(entry, LOD_ENTRY_CAR);
 
 			if (skipCar != -1 && carIndex == skipCar)
 			{
 				continue;
 			}
 
-			if (field<BYTE>(entry, LOD_ENTRY_VISIBLE) == 0 || !(field<float>(entry, LOD_ENTRY_DISTANCE) < maxDistance))
+			if (MemUtils::field<BYTE>(entry, LOD_ENTRY_VISIBLE) == 0 || !(MemUtils::field<float>(entry, LOD_ENTRY_DISTANCE) < maxDistance))
 			{
 				continue;
 			}
@@ -1148,7 +1069,7 @@ namespace SteeringWheels
 				return false;
 			}
 
-			if (field<BYTE>(car, CAR_WHEEL_VISIBLE) != 0)
+			if (MemUtils::field<BYTE>(car, CAR_WHEEL_VISIBLE) != 0)
 			{
 				cars.push_back(carIndex);
 			}
@@ -1184,7 +1105,7 @@ namespace SteeringWheels
 				break;
 			}
 
-			int block = (field<int>(car, CAR_WHEEL_TEXTURE) == -1) ? numFront++ : numWheelBlocks - 1 - numBack++;
+			int block = (MemUtils::field<int>(car, CAR_WHEEL_TEXTURE) == -1) ? numFront++ : numWheelBlocks - 1 - numBack++;
 
 			if (hide && isFrameMeshCar(car))
 			{
@@ -1268,7 +1189,7 @@ namespace SteeringWheels
 	void __cdecl renderCarSteeringWheelsFunc(BYTE* device, DWORD param)
 	{
 		// Draw the 3D wheels first, the flat wheel of those cars is hidden for the original call (only the wheel with the gloves patch)
-		int numMeshCars = useCockpitMesh ? drawCockpitMeshWheels(device, (int)param) : 0;
+		int numMeshCars = useCockpitWheel ? drawCockpitMeshWheels(device, (int)param) : 0;
 
 		// With the gloves patch the original call draws those cars too, then only their wheel gets collapsed
 		numFrameMeshCars = numMeshCars;
@@ -1289,12 +1210,12 @@ namespace SteeringWheels
 			}
 
 			changedCars[numChanged] = car;
-			oldTextures[numChanged] = field<int>(car, CAR_WHEEL_TEXTURE);
+			oldTextures[numChanged] = MemUtils::field<int>(car, CAR_WHEEL_TEXTURE);
 			numChanged++;
 
 			// The field is the car's track shadow, put back on its draw by individualWheelFlushFunc
-			carShadowTexture[carIndex] = field<int>(car, CAR_WHEEL_TEXTURE);
-			field<int>(car, CAR_WHEEL_TEXTURE) = carTextureIndex[carIndex];
+			carShadowTexture[carIndex] = MemUtils::field<int>(car, CAR_WHEEL_TEXTURE);
+			MemUtils::field<int>(car, CAR_WHEEL_TEXTURE) = carTextureIndex[carIndex];
 		}
 
 		// GP4's order, with the cars' light map choice as the original call sees it
@@ -1303,7 +1224,7 @@ namespace SteeringWheels
 
 		for (int carIndex : frameWheelCars)
 		{
-			if (field<int>(carAt(carIndex), CAR_WHEEL_TEXTURE) != -1)
+			if (MemUtils::field<int>(carAt(carIndex), CAR_WHEEL_TEXTURE) != -1)
 			{
 				lightMapWheelCars.push_back(carIndex);
 			}
@@ -1328,16 +1249,16 @@ namespace SteeringWheels
 		// Restore every car field that was changed
 		for (int i = numChanged - 1; i >= 0; i--)
 		{
-			field<int>(changedCars[i], CAR_WHEEL_TEXTURE) = oldTextures[i];
+			MemUtils::field<int>(changedCars[i], CAR_WHEEL_TEXTURE) = oldTextures[i];
 		}
 
 		for (int i = 0; i < numMeshCars; i++)
 		{
-			field<BYTE>(meshCars[i], CAR_WHEEL_VISIBLE) = oldWheelVisible[i];
+			MemUtils::field<BYTE>(meshCars[i], CAR_WHEEL_VISIBLE) = oldWheelVisible[i];
 		}
 
 		// After the flat pass, so the text is drawn over the viewed car's flat wheel
-		if (externalLcd && !useCockpitMesh)
+		if (showLcd && !useCockpitWheel)
 		{
 			drawFlatWheelLcd(device, (int)param);
 		}
@@ -1347,8 +1268,8 @@ namespace SteeringWheels
 	{
 		if (insideWheelRender && device != NULL)
 		{
-			DWORD stageOneTexture = field<DWORD>(device, DEVICE_STAGE1_TEXTURE);
-			BYTE* manager = field<BYTE*>(device, DEVICE_MANAGER);
+			DWORD stageOneTexture = MemUtils::field<DWORD>(device, DEVICE_STAGE1_TEXTURE);
+			BYTE* manager = MemUtils::field<BYTE*>(device, DEVICE_MANAGER);
 
 			// One flush per light map group car, in the order GP4 filled them
 			int drawIndex = lightMapDrawIndex++;
@@ -1396,11 +1317,11 @@ namespace SteeringWheels
 			if (carIndex != -1)
 			{
 				// Our texture as the wheel texture, the car's own track shadow back on stage 1, where GP4 set its projection
-				field<DWORD>(device, DEVICE_STAGE0_TEXTURE) = stageOneTexture;
-				field<DWORD>(device, DEVICE_STAGE1_TEXTURE) = ordered ? textureD3DPointer(manager, carShadowTexture[carIndex]) : 0;
-				field<BYTE>(device, DEVICE_STAGE0_DIRTY) = 1;
-				field<BYTE>(device, DEVICE_STAGE1_DIRTY) = 1;
-				field<BYTE>(device, DEVICE_TEXTURES_DIRTY) = 1;
+				MemUtils::field<DWORD>(device, DEVICE_STAGE0_TEXTURE) = stageOneTexture;
+				MemUtils::field<DWORD>(device, DEVICE_STAGE1_TEXTURE) = ordered ? textureD3DPointer(manager, carShadowTexture[carIndex]) : 0;
+				MemUtils::field<BYTE>(device, DEVICE_STAGE0_DIRTY) = 1;
+				MemUtils::field<BYTE>(device, DEVICE_STAGE1_DIRTY) = 1;
+				MemUtils::field<BYTE>(device, DEVICE_TEXTURES_DIRTY) = 1;
 
 				// Logged once per car
 				if (!promotionLogged[carIndex])
@@ -1435,44 +1356,12 @@ namespace SteeringWheels
 		return 0x13;
 	}
 
-	void hideAllObjects(BYTE* mesh)
-	{
-		if (mesh == NULL)
-		{
-			return;
-		}
+	const string LCD_OBJECT_NAME = "LCD";
 
-		DWORD numObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
-
-		if (numObjects > MAX_MESH_OBJECTS)
-		{
-			return;
-		}
-
-		for (int objectIndex = (int)numObjects - 1; objectIndex >= 0; objectIndex--)
-		{
-			SetObjectVisibleFunc(mesh, 0, objectIndex);
-		}
-	}
-
-	// Name of a mesh object as stored in its file, NULL when the object has no info
-	const char* meshObjectName(BYTE* mesh, int objectIndex)
-	{
-		BYTE* record = field<BYTE*>(mesh, MESH_OBJECTS) + objectIndex * MESH_OBJECT_SIZE;
-		BYTE* data = field<BYTE*>(record, MESH_OBJECT_DATA);
-
-		if (data == NULL || field<BYTE*>(data, OBJECT_DATA_INFO) == NULL)
-		{
-			return NULL;
-		}
-
-		return reinterpret_cast<const char*>(field<BYTE*>(data, OBJECT_DATA_INFO) + field<int>(record, MESH_OBJECT_INDEX) * OBJECT_INFO_SIZE);
-	}
-
-	// LCD, LCD[0], LCD[1]...: without case, as GetObjectIndexByName compares
+	// LCD, LCD[0], LCD[1]...
 	bool isLcdObjectName(const char* name)
 	{
-		return name != NULL && _strnicmp(name, "LCD", 3) == 0 && (name[3] == '\0' || name[3] == '[');
+		return isObjectOrPart(name, LCD_OBJECT_NAME);
 	}
 
 	// GP4's list of the cockpit objects drawn without the track shadow: all but steering_wheel and the *_off objects
@@ -1499,9 +1388,9 @@ namespace SteeringWheels
 		}
 
 		BYTE* cockpitShaderObject = GetShaderFunc(COCKPIT_LIGHT_MAP_SHADER);
-		DWORD numObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
+		DWORD numObjects = MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
 
-		if (cockpitShaderObject == NULL || field<BYTE*>(mesh, MESH_OBJECTS) == NULL || numObjects > MAX_MESH_OBJECTS)
+		if (cockpitShaderObject == NULL || MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) == NULL || numObjects > MAX_MESH_OBJECTS)
 		{
 			return;
 		}
@@ -1540,9 +1429,9 @@ namespace SteeringWheels
 	bool initParentLinks(BYTE* mesh)
 	{
 		// Same parent matrix fix-up CGP4Cockpit::LoadMesh applies, with every pointer checked first
-		DWORD numObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
-		BYTE* objects = field<BYTE*>(mesh, MESH_OBJECTS);
-		int parent = field<int>(mesh, MESH_PARENT_OBJECT);
+		DWORD numObjects = MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
+		BYTE* objects = MemUtils::field<BYTE*>(mesh, MESH_OBJECTS);
+		int parent = MemUtils::field<int>(mesh, MESH_PARENT_OBJECT);
 
 		if (numObjects == 0 || numObjects > MAX_MESH_OBJECTS || objects == NULL || parent < 0 || (DWORD)parent >= numObjects)
 		{
@@ -1550,18 +1439,18 @@ namespace SteeringWheels
 		}
 
 		BYTE* parentRecord = objects + parent * MESH_OBJECT_SIZE;
-		BYTE* parentData = field<BYTE*>(parentRecord, MESH_OBJECT_DATA);
-		int parentObject = field<int>(parentRecord, MESH_OBJECT_INDEX);
+		BYTE* parentData = MemUtils::field<BYTE*>(parentRecord, MESH_OBJECT_DATA);
+		int parentObject = MemUtils::field<int>(parentRecord, MESH_OBJECT_INDEX);
 
 		if (parentData == NULL || parentObject < 0 || (DWORD)parentObject > MAX_MESH_OBJECTS)
 		{
 			return false;
 		}
 
-		BYTE* parentTransforms = field<BYTE*>(parentData, OBJECT_DATA_TRANSFORMS);
-		BYTE* parentFlags = field<BYTE*>(parentData, OBJECT_DATA_FLAGS);
+		BYTE* parentTransforms = MemUtils::field<BYTE*>(parentData, OBJECT_DATA_TRANSFORMS);
+		BYTE* parentStates = MemUtils::field<BYTE*>(parentData, OBJECT_DATA_STATES);
 
-		if (parentTransforms == NULL || parentFlags == NULL)
+		if (parentTransforms == NULL || parentStates == NULL)
 		{
 			return false;
 		}
@@ -1571,10 +1460,10 @@ namespace SteeringWheels
 		for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
 		{
 			BYTE* record = objects + objectIndex * MESH_OBJECT_SIZE;
-			BYTE* data = field<BYTE*>(record, MESH_OBJECT_DATA);
-			int object = field<int>(record, MESH_OBJECT_INDEX);
+			BYTE* data = MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA);
+			int object = MemUtils::field<int>(record, MESH_OBJECT_INDEX);
 
-			if (data == NULL || object < 0 || (DWORD)object > MAX_MESH_OBJECTS || field<BYTE*>(data, OBJECT_DATA_TRANSFORMS) == NULL)
+			if (data == NULL || object < 0 || (DWORD)object > MAX_MESH_OBJECTS || MemUtils::field<BYTE*>(data, OBJECT_DATA_TRANSFORMS) == NULL)
 			{
 				return false;
 			}
@@ -1583,13 +1472,13 @@ namespace SteeringWheels
 		for (DWORD objectIndex = 0; objectIndex < numObjects; objectIndex++)
 		{
 			BYTE* record = objects + objectIndex * MESH_OBJECT_SIZE;
-			BYTE* data = field<BYTE*>(record, MESH_OBJECT_DATA);
-			int object = field<int>(record, MESH_OBJECT_INDEX);
+			BYTE* data = MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA);
+			int object = MemUtils::field<int>(record, MESH_OBJECT_INDEX);
 
-			field<BYTE*>(field<BYTE*>(data, OBJECT_DATA_TRANSFORMS), object * OBJECT_TRANSFORM_SIZE + OBJECT_TRANSFORM_PARENT) = rootMatrix;
+			MemUtils::field<BYTE*>(MemUtils::field<BYTE*>(data, OBJECT_DATA_TRANSFORMS), object * OBJECT_TRANSFORM_SIZE + OBJECT_TRANSFORM_PARENT) = rootMatrix;
 		}
 
-		field<DWORD>(parentFlags, parentObject * OBJECT_FLAGS_SIZE) |= 1;
+		MemUtils::field<DWORD>(parentStates, parentObject * OBJECT_STATE_SIZE) |= OBJECT_FLAG_SHARED_PARENT_MATRIX;
 
 		return true;
 	}
@@ -1642,37 +1531,37 @@ namespace SteeringWheels
 	bool loadCockpitMesh(BYTE* manager, BYTE shader, CockpitMesh& entry)
 	{
 		// Same mesh settings CGP4Cockpit::LoadMesh uses for cockpit_dash.gp4 and cockpit_wheel.gp4
-		BYTE numMipMaps = field<BYTE>(manager, MANAGER_NUM_MIPMAPS);
-		field<BYTE>(manager, MANAGER_NUM_MIPMAPS) = 1;
+		BYTE numMipMaps = MemUtils::field<BYTE>(manager, MANAGER_NUM_MIPMAPS);
+		MemUtils::field<BYTE>(manager, MANAGER_NUM_MIPMAPS) = 1;
 
 		DWORD meshIndex = AllocateMeshFunc(manager, 0, 0);
-		DWORD* meshes = field<DWORD*>(manager, MANAGER_MESHES);
+		DWORD* meshes = MemUtils::field<DWORD*>(manager, MANAGER_MESHES);
 		BYTE* mesh = (meshIndex == 0xffffffff || meshes == NULL) ? NULL : (BYTE*)meshes[meshIndex];
 
 		bool fileLoaded = false;
 
 		if (mesh != NULL)
 		{
-			field<DWORD>(mesh, 0x22c) = 1;
-			field<DWORD>(mesh, 0x230) = 1;
-			field<DWORD>(mesh, 0x234) = 1;
-			field<DWORD>(mesh, 0x238) = 0;
-			field<DWORD>(mesh, 0x224) = 0x40800000;
-			field<DWORD>(mesh, 0x220) = 0;
-			field<DWORD>(mesh, 0x228) = 0;
+			MemUtils::field<DWORD>(mesh, 0x22c) = 1;
+			MemUtils::field<DWORD>(mesh, 0x230) = 1;
+			MemUtils::field<DWORD>(mesh, 0x234) = 1;
+			MemUtils::field<DWORD>(mesh, 0x238) = 0;
+			MemUtils::field<DWORD>(mesh, 0x224) = 0x40800000;
+			MemUtils::field<DWORD>(mesh, 0x220) = 0;
+			MemUtils::field<DWORD>(mesh, 0x228) = 0;
 
 			// Textures referenced by the mesh are resolved relative to the mesh's own folder
 			fileLoaded = LoadGP4MeshFileFunc(mesh, entry.fileName.c_str(), 0);
 		}
 
-		field<BYTE>(manager, MANAGER_NUM_MIPMAPS) = numMipMaps;
+		MemUtils::field<BYTE>(manager, MANAGER_NUM_MIPMAPS) = numMipMaps;
 
 		bool prepared = false;
 
 		if (fileLoaded)
 		{
 			PrepareMeshFunc(mesh, 0, -1);
-			field<BYTE>(mesh, MESH_PREPARED) = 1;
+			MemUtils::field<BYTE>(mesh, MESH_USE_PARENT_MATRIX) = 1;
 
 			prepared = initParentLinks(mesh);
 		}
@@ -1823,10 +1712,10 @@ namespace SteeringWheels
 		// A cockpit that was never destroyed through the hooked call cannot be cleaned up anymore, just forget it
 		resetCockpitState();
 
-		BYTE* device = field<BYTE*>(cockpit, COCKPIT_DEVICE);
-		BYTE* manager = device != NULL ? field<BYTE*>(device, DEVICE_MANAGER) : NULL;
-		BYTE* dashMesh = field<BYTE*>(cockpit, COCKPIT_DASH_MESH);
-		BYTE* wheelMesh = field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH);
+		BYTE* device = MemUtils::field<BYTE*>(cockpit, COCKPIT_DEVICE);
+		BYTE* manager = device != NULL ? MemUtils::field<BYTE*>(device, DEVICE_MANAGER) : NULL;
+		BYTE* dashMesh = MemUtils::field<BYTE*>(cockpit, COCKPIT_DASH_MESH);
+		BYTE* wheelMesh = MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH);
 
 		if (manager == NULL || dashMesh == NULL || wheelMesh == NULL)
 		{
@@ -1915,16 +1804,16 @@ namespace SteeringWheels
 
 		if (wantedSet == VANILLA)
 		{
-			field<BYTE*>(cockpit, COCKPIT_DASH_MESH) = vanillaDashMesh;
-			field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = vanillaWheelMesh;
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_DASH_MESH) = vanillaDashMesh;
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = vanillaWheelMesh;
 			writeMapping(cockpit, vanillaMapping);
 		}
 		else
 		{
 			const CockpitSet& set = cockpitSets[wantedSet];
 
-			field<BYTE*>(cockpit, COCKPIT_DASH_MESH) = dashMeshOf(set.dash);
-			field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = wheelMeshOf(set.wheel);
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_DASH_MESH) = dashMeshOf(set.dash);
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = wheelMeshOf(set.wheel);
 			writeMapping(cockpit, set.mapping);
 
 			if (!selectionLogged[carIndex])
@@ -1955,12 +1844,12 @@ namespace SteeringWheels
 		if (cockpit != NULL && cockpit == cockpitObject)
 		{
 			// Hand the vanilla meshes and mappings back to GP4 before it cleans up
-			field<BYTE*>(cockpit, COCKPIT_DASH_MESH) = vanillaDashMesh;
-			field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = vanillaWheelMesh;
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_DASH_MESH) = vanillaDashMesh;
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = vanillaWheelMesh;
 			writeMapping(cockpit, vanillaMapping);
 
-			BYTE* device = field<BYTE*>(cockpit, COCKPIT_DEVICE);
-			BYTE* manager = device != NULL ? field<BYTE*>(device, DEVICE_MANAGER) : NULL;
+			BYTE* device = MemUtils::field<BYTE*>(cockpit, COCKPIT_DEVICE);
+			BYTE* manager = device != NULL ? MemUtils::field<BYTE*>(device, DEVICE_MANAGER) : NULL;
 
 			if (manager != NULL)
 			{
@@ -2002,18 +1891,18 @@ namespace SteeringWheels
 
 		for (int group = 0; group < LCD_NUM_GROUPS; group++)
 		{
-			BYTE* manager = field<BYTE*>(lcd, LCD_GROUPS + group * 4);
+			BYTE* manager = MemUtils::field<BYTE*>(lcd, LCD_GROUPS + group * 4);
 
 			if (manager == NULL)
 			{
 				continue;
 			}
 
-			int count = min(field<int>(manager, GROUP_COUNT), GROUP_MAX_OBJECTS);
+			int count = min(MemUtils::field<int>(manager, GROUP_COUNT), GROUP_MAX_OBJECTS);
 
 			for (int i = 0; i < count; i++)
 			{
-				BYTE* object = field<BYTE*>(manager, GROUP_OBJECTS + i * 4);
+				BYTE* object = MemUtils::field<BYTE*>(manager, GROUP_OBJECTS + i * 4);
 
 				if (object != NULL)
 				{
@@ -2027,29 +1916,29 @@ namespace SteeringWheels
 
 	string lcdLanguageName(BYTE* lcd)
 	{
-		BYTE* language = field<BYTE*>(lcd, LCD_LANGUAGE);
+		BYTE* language = MemUtils::field<BYTE*>(lcd, LCD_LANGUAGE);
 
 		if (language == NULL)
 		{
 			return "";
 		}
 
-		int selected = field<int>(language, LANGUAGE_SELECTED);
+		int selected = MemUtils::field<int>(language, LANGUAGE_SELECTED);
 
 		if (selected < 0 || selected >= NUM_LANGUAGES)
 		{
 			return "";
 		}
 
-		const char* name = field<const char*>(language, LANGUAGE_NAMES + selected * STRING_SIZE + STRING_PTR);
+		const char* name = MemUtils::field<const char*>(language, LANGUAGE_NAMES + selected * STRING_SIZE + STRING_PTR);
 
 		return name != NULL ? name : "";
 	}
 
 	string lcdFontsFolder(BYTE* lcd)
 	{
-		BYTE* language = field<BYTE*>(lcd, LCD_LANGUAGE);
-		const char* folder = language != NULL ? field<const char*>(language, LANGUAGE_FONTS_FOLDER + STRING_PTR) : NULL;
+		BYTE* language = MemUtils::field<BYTE*>(lcd, LCD_LANGUAGE);
+		const char* folder = language != NULL ? MemUtils::field<const char*>(language, LANGUAGE_FONTS_FOLDER + STRING_PTR) : NULL;
 
 		return folder != NULL ? folder : "";
 	}
@@ -2073,22 +1962,22 @@ namespace SteeringWheels
 
 		for (BYTE* object : lcdObjects(lcd))
 		{
-			float x = field<float>(object, OBJECT_POS_X);
-			float y = field<float>(object, OBJECT_POS_Y);
+			float x = MemUtils::field<float>(object, OBJECT_POS_X);
+			float y = MemUtils::field<float>(object, OBJECT_POS_Y);
 			LcdPosition position = { x, y, false };
 
 			if (PosObjectLoadFunc(object, path))
 			{
-				position.x = field<float>(object, OBJECT_POS_X);
-				position.y = field<float>(object, OBJECT_POS_Y);
+				position.x = MemUtils::field<float>(object, OBJECT_POS_X);
+				position.y = MemUtils::field<float>(object, OBJECT_POS_Y);
 
 				// GP4 gives 0, 0 for a key that is not in the file
 				position.set = position.x != 0.0f || position.y != 0.0f;
 				moved += position.set ? 1 : 0;
 			}
 
-			field<float>(object, OBJECT_POS_X) = x;
-			field<float>(object, OBJECT_POS_Y) = y;
+			MemUtils::field<float>(object, OBJECT_POS_X) = x;
+			MemUtils::field<float>(object, OBJECT_POS_Y) = y;
 
 			positions.push_back(position);
 		}
@@ -2221,8 +2110,8 @@ namespace SteeringWheels
 		{
 			if (positions[i].set)
 			{
-				swap(field<float>(objects[i], OBJECT_POS_X), positions[i].x);
-				swap(field<float>(objects[i], OBJECT_POS_Y), positions[i].y);
+				swap(MemUtils::field<float>(objects[i], OBJECT_POS_X), positions[i].x);
+				swap(MemUtils::field<float>(objects[i], OBJECT_POS_Y), positions[i].y);
 			}
 		}
 	}
@@ -2257,9 +2146,7 @@ namespace SteeringWheels
 	// A 5-byte call at callAddress whose target is function
 	bool checkCallTarget(DWORD callAddress, DWORD function, const string& name)
 	{
-		BYTE* call = MemUtils::addressToPtr<BYTE>(callAddress);
-
-		if (call[0] == 0xe8 && callAddress + 5 + *(DWORD*)(call + 1) == function)
+		if (MemUtils::isCallTo(callAddress, function))
 		{
 			return true;
 		}
@@ -2366,9 +2253,9 @@ namespace SteeringWheels
 	void __fastcall lcdDrawFunc(BYTE* lcd, void* /*edx*/)
 	{
 		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(cockpitPointer);
-		BYTE* lcdMesh = lcd != NULL ? field<BYTE*>(lcd, LCD_MESH) : NULL;
-		BYTE* wheelMesh = (cockpit != NULL && cockpit == cockpitObject) ? field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) : NULL;
-		BYTE* dashMesh = (cockpit != NULL && cockpit == cockpitObject) ? field<BYTE*>(cockpit, COCKPIT_DASH_MESH) : NULL;
+		BYTE* lcdMesh = lcd != NULL ? MemUtils::field<BYTE*>(lcd, LCD_MESH) : NULL;
+		BYTE* wheelMesh = (cockpit != NULL && cockpit == cockpitObject) ? MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) : NULL;
+		BYTE* dashMesh = (cockpit != NULL && cockpit == cockpitObject) ? MemUtils::field<BYTE*>(cockpit, COCKPIT_DASH_MESH) : NULL;
 		bool custom = wheelMesh != NULL && lcdMesh != NULL && wheelMesh != lcdMesh;
 		bool hasLcd = custom && GetObjectIndexByNameFunc(wheelMesh, "LCD") != 0xffffffff;
 		bool dashLcd = custom && !hasLcd && dashMesh != NULL && GetObjectIndexByNameFunc(dashMesh, "LCD") != 0xffffffff;
@@ -2390,19 +2277,19 @@ namespace SteeringWheels
 		if (hasLcd)
 		{
 			// GP4 places the text with the LCD object of the wheel it was built with: use the drawn wheel's own
-			field<BYTE*>(lcd, LCD_MESH) = wheelMesh;
+			MemUtils::field<BYTE*>(lcd, LCD_MESH) = wheelMesh;
 		}
 		else if (dashLcd)
 		{
 			// The wheel has none: the dash's own LCD, which the cockpit maps the LCD slot to then
-			field<BYTE*>(lcd, LCD_MESH) = dashMesh;
+			MemUtils::field<BYTE*>(lcd, LCD_MESH) = dashMesh;
 		}
 		else if (custom && alwaysShowLcd)
 		{
 			// The default wheel is not placed while another wheel is drawn: put it where the drawn wheel is
-			field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = lcdMesh;
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = lcdMesh;
 			CockpitSetMeshTransformsFunc(cockpit, cockpit + COCKPIT_ROTATION_MATRIX, cockpit + COCKPIT_WORLD_MATRIX);
-			field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = wheelMesh;
+			MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) = wheelMesh;
 		}
 		else if (custom)
 		{
@@ -2429,7 +2316,7 @@ namespace SteeringWheels
 		// The LCD keeps the mesh it was built with, ours are freed with the cockpit
 		if (hasLcd || dashLcd)
 		{
-			field<BYTE*>(lcd, LCD_MESH) = lcdMesh;
+			MemUtils::field<BYTE*>(lcd, LCD_MESH) = lcdMesh;
 		}
 	}
 
@@ -2485,7 +2372,6 @@ namespace SteeringWheels
 	const ExternalMeshObjects& findExternalMeshObjects(BYTE* mesh, BYTE* wheelMesh = NULL);
 
 	const float MAX_OBJECT_BOUNDS = 1.0e6f;		// past this a corner is GP4's initial box of an object without faces
-	const DWORD OBJECT_BOUNDS_CENTRE = 0x08;	// centre_0x8, in the frame the object is drawn in (GetWorldBoundingSphere? transforms it by that matrix alone)
 	const float BOX_FRAME_TOLERANCE = 0.0005f;	// mesh units, or 5% of the radius: the box centre matching GP4's centre in the object's frame
 
 	// Which frame the corners of an object's box are in: with useParentMatrix, the object's own (default wheel) or already the mesh's,
@@ -2505,45 +2391,45 @@ namespace SteeringWheels
 	// The corners are sorted per axis: a mirrored object can have them swapped in the file
 	bool objectBounds(BYTE* mesh, int objectIndex, D3DMATRIX& world, float minCorner[3], float maxCorner[3], float& radius, ObjectFrame* frame = NULL)
 	{
-		BYTE* objects = field<BYTE*>(mesh, MESH_OBJECTS);
+		BYTE* objects = MemUtils::field<BYTE*>(mesh, MESH_OBJECTS);
 
-		if (objects == NULL || objectIndex < 0 || (DWORD)objectIndex >= field<DWORD>(mesh, MESH_NUM_OBJECTS))
+		if (objects == NULL || objectIndex < 0 || (DWORD)objectIndex >= MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS))
 		{
 			return false;
 		}
 
 		// With useParentMatrix every object is drawn with the parent's matrix, the only one UpdateMatrices? keeps up to date,
 		// after its own transform from the mesh file. Otherwise with its own world matrix
-		bool parentMatrix = field<BYTE>(mesh, MESH_PREPARED) != 0;
-		int matrixObject = parentMatrix ? field<int>(mesh, MESH_PARENT_OBJECT) : objectIndex;
+		bool parentMatrix = MemUtils::field<BYTE>(mesh, MESH_USE_PARENT_MATRIX) != 0;
+		int matrixObject = parentMatrix ? MemUtils::field<int>(mesh, MESH_PARENT_OBJECT) : objectIndex;
 
-		if (matrixObject < 0 || (DWORD)matrixObject >= field<DWORD>(mesh, MESH_NUM_OBJECTS))
+		if (matrixObject < 0 || (DWORD)matrixObject >= MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS))
 		{
 			return false;
 		}
 
 		BYTE* record = objects + objectIndex * MESH_OBJECT_SIZE;
 		BYTE* matrixRecord = objects + matrixObject * MESH_OBJECT_SIZE;
-		BYTE* data = field<BYTE*>(record, MESH_OBJECT_DATA);
-		BYTE* matrixData = field<BYTE*>(matrixRecord, MESH_OBJECT_DATA);
-		int index = field<int>(record, MESH_OBJECT_INDEX);
-		int matrixIndex = field<int>(matrixRecord, MESH_OBJECT_INDEX);
+		BYTE* data = MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA);
+		BYTE* matrixData = MemUtils::field<BYTE*>(matrixRecord, MESH_OBJECT_DATA);
+		int index = MemUtils::field<int>(record, MESH_OBJECT_INDEX);
+		int matrixIndex = MemUtils::field<int>(matrixRecord, MESH_OBJECT_INDEX);
 
-		if (data == NULL || matrixData == NULL || field<BYTE*>(data, OBJECT_DATA_BOUNDS) == NULL || field<BYTE*>(data, OBJECT_DATA_INFO) == NULL
-			|| field<BYTE*>(matrixData, OBJECT_DATA_TRANSFORMS) == NULL)
+		if (data == NULL || matrixData == NULL || MemUtils::field<BYTE*>(data, OBJECT_DATA_BOUNDS) == NULL || MemUtils::field<BYTE*>(data, OBJECT_DATA_INFO) == NULL
+			|| MemUtils::field<BYTE*>(matrixData, OBJECT_DATA_TRANSFORMS) == NULL)
 		{
 			return false;
 		}
 
-		BYTE* bounds = field<BYTE*>(data, OBJECT_DATA_BOUNDS) + index * OBJECT_BOUNDS_SIZE;
-		const D3DMATRIX& drawMatrix = field<D3DMATRIX>(field<BYTE*>(matrixData, OBJECT_DATA_TRANSFORMS), matrixIndex * OBJECT_TRANSFORM_SIZE + OBJECT_TRANSFORM_MATRIX);
-		const D3DMATRIX& fileMatrix = field<D3DMATRIX>(field<BYTE*>(data, OBJECT_DATA_INFO), index * OBJECT_INFO_SIZE + OBJECT_INFO_MATRIX);
+		BYTE* bounds = MemUtils::field<BYTE*>(data, OBJECT_DATA_BOUNDS) + index * OBJECT_BOUNDS_SIZE;
+		const D3DMATRIX& drawMatrix = MemUtils::field<D3DMATRIX>(MemUtils::field<BYTE*>(matrixData, OBJECT_DATA_TRANSFORMS), matrixIndex * OBJECT_TRANSFORM_SIZE + OBJECT_TRANSFORM_MATRIX);
+		const D3DMATRIX& fileMatrix = MemUtils::field<D3DMATRIX>(MemUtils::field<BYTE*>(data, OBJECT_DATA_INFO), index * OBJECT_INFO_SIZE + OBJECT_INFO_MATRIX);
 
 		const float* first = reinterpret_cast<const float*>(bounds + OBJECT_BOUNDS_MIN);
 		const float* second = reinterpret_cast<const float*>(bounds + OBJECT_BOUNDS_MAX);
 
 		world = parentMatrix ? matrixMultiply(fileMatrix, drawMatrix) : drawMatrix;
-		radius = field<float>(bounds, OBJECT_BOUNDS_RADIUS);
+		radius = MemUtils::field<float>(bounds, OBJECT_BOUNDS_RADIUS);
 
 		if (frame != NULL)
 		{
@@ -2636,8 +2522,8 @@ namespace SteeringWheels
 	// without case, as GetObjectIndexByName does) or all of them
 	bool frontFacePoint(BYTE* mesh, const float back[3], bool lcdOnly, float point[3], BoxFrame* boxFrame = NULL)
 	{
-		BYTE* objects = field<BYTE*>(mesh, MESH_OBJECTS);
-		DWORD numObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
+		BYTE* objects = MemUtils::field<BYTE*>(mesh, MESH_OBJECTS);
+		DWORD numObjects = MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
 		bool found = false;
 		float closest = 0.0f;
 
@@ -2702,7 +2588,7 @@ namespace SteeringWheels
 
 		if (mainObject == -1)
 		{
-			DWORD numObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
+			DWORD numObjects = MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
 			vector<int> allObjects;
 
 			for (DWORD objectIndex = 0; numObjects <= MAX_MESH_OBJECTS && objectIndex < numObjects; objectIndex++)
@@ -2779,7 +2665,7 @@ namespace SteeringWheels
 		BYTE* lcd = MemUtils::addressToValue<BYTE*>(lcdPointer);
 		BYTE* data = carDynamicData.empty() ? NULL : carDynamicData[carIndex];
 		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(cockpitPointer);
-		BYTE* lcdMesh = lcd != NULL ? field<BYTE*>(lcd, LCD_MESH) : NULL;
+		BYTE* lcdMesh = lcd != NULL ? MemUtils::field<BYTE*>(lcd, LCD_MESH) : NULL;
 
 		if (data == NULL || lcdMesh == NULL || MemUtils::addressToValue<DWORD>(vduLiveViewActive) != 0)
 		{
@@ -2827,7 +2713,7 @@ namespace SteeringWheels
 
 		if (car != NULL)
 		{
-			const D3DMATRIX& carMatrix = field<D3DMATRIX>(car, CAR_MATRIX);
+			const D3DMATRIX& carMatrix = MemUtils::field<D3DMATRIX>(car, CAR_MATRIX);
 			float back[3] = { -carMatrix._31, -carMatrix._32, -carMatrix._33 };
 			float length = sqrtf(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]);
 
@@ -2882,7 +2768,7 @@ namespace SteeringWheels
 		BYTE** cockpitCar = MemUtils::addressToPtr<BYTE*>(cockpitCarData);
 		BYTE oldCamera = *camera;
 		BYTE* oldCockpitCar = *cockpitCar;
-		BYTE oldRaceFlags = field<BYTE>(data, CAR_DATA_RACE_FLAGS);
+		BYTE oldRaceFlags = MemUtils::field<BYTE>(data, CAR_DATA_RACE_FLAGS);
 
 		*camera = CAMERA_COCKPIT;
 		*cockpitCar = data;
@@ -2899,7 +2785,7 @@ namespace SteeringWheels
 		}
 
 		// The text is placed with the LCD object of the external mesh, which was just placed on the car
-		field<BYTE*>(lcd, LCD_MESH) = textMesh;
+		MemUtils::field<BYTE*>(lcd, LCD_MESH) = textMesh;
 
 		if (layout != NULL)
 		{
@@ -2934,14 +2820,14 @@ namespace SteeringWheels
 			swapLcdLayout(lcd, *layout);
 		}
 
-		field<BYTE*>(lcd, LCD_MESH) = lcdMesh;
+		MemUtils::field<BYTE*>(lcd, LCD_MESH) = lcdMesh;
 
 		*camera = oldCamera;
 		*cockpitCar = oldCockpitCar;
-		field<BYTE>(data, CAR_DATA_RACE_FLAGS) = (field<BYTE>(data, CAR_DATA_RACE_FLAGS) & ~RACE_FLAG_DASH_RESET) | (oldRaceFlags & RACE_FLAG_DASH_RESET);
+		MemUtils::field<BYTE>(data, CAR_DATA_RACE_FLAGS) = (MemUtils::field<BYTE>(data, CAR_DATA_RACE_FLAGS) & ~RACE_FLAG_DASH_RESET) | (oldRaceFlags & RACE_FLAG_DASH_RESET);
 
 		// The font changes the device state: the next mesh sets its shader again
-		field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
+		MemUtils::field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
 	}
 
 	//
@@ -2952,7 +2838,7 @@ namespace SteeringWheels
 	{
 		// Same wrap and clamp the flat external wheel uses
 		const float pi = 3.1415927f;
-		float angle = field<float>(car, CAR_STEERING_ANGLE);
+		float angle = MemUtils::field<float>(car, CAR_STEERING_ANGLE);
 
 		if (angle < 0.0f)
 		{
@@ -2989,7 +2875,7 @@ namespace SteeringWheels
 		}
 
 		// Same driver lookup as Tweaker
-		int driver = min((int)(field<DWORD>(car, CAR_DRIVER_INDEX) & 0x3f), TWEAKER_STEER_POS_DRIVERS - 1);
+		int driver = min((int)(MemUtils::field<DWORD>(car, CAR_DRIVER_INDEX) & 0x3f), TWEAKER_STEER_POS_DRIVERS - 1);
 
 		x = tweakerSteerPos[driver][0];
 		y = tweakerSteerPos[driver][1];
@@ -3024,18 +2910,18 @@ namespace SteeringWheels
 		if (flat)
 		{
 			// As the flat wheel: turned around its own origin, g_stWheelY below the centre of its front quad, and not tilted
-			D3DMATRIX world = matrixMultiply(matrixScaling(cockpitMeshScale), matrixTranslation(0.0f, wheelY, wheelZ));
+			D3DMATRIX world = matrixMultiply(matrixScaling(wheelScale), matrixTranslation(0.0f, wheelY, wheelZ));
 			world = matrixMultiply(world, matrixRotationZ(externalWheelAngle(car)));
 			world = matrixMultiply(world, matrixTranslation(offsetX, offsetY, offsetZ));
 
-			return matrixMultiply(world, field<D3DMATRIX>(car, CAR_MATRIX));
+			return matrixMultiply(world, MemUtils::field<D3DMATRIX>(car, CAR_MATRIX));
 		}
 
-		D3DMATRIX world = matrixMultiply(matrixScaling(cockpitMeshScale), matrixRotationZ(externalWheelAngle(car)));
+		D3DMATRIX world = matrixMultiply(matrixScaling(wheelScale), matrixRotationZ(externalWheelAngle(car)));
 		world = matrixMultiply(world, matrixRotationX(tilt));
 		world = matrixMultiply(world, matrixTranslation(offsetX, offsetY + wheelY, offsetZ + wheelZ));
 
-		return matrixMultiply(world, field<D3DMATRIX>(car, CAR_MATRIX));
+		return matrixMultiply(world, MemUtils::field<D3DMATRIX>(car, CAR_MATRIX));
 	}
 
 	// Dash and wheel offsets of CGP4Cockpit::SetMeshTransforms for a car, what it would get in the cockpit: GP4 Tweaker's absolute
@@ -3072,7 +2958,7 @@ namespace SteeringWheels
 		memcpy(offsets, gp4Offsets, 6 * sizeof(float));
 
 		// Same driver lookup as Tweaker: entry 0 past the table
-		DWORD driver = field<DWORD>(car, CAR_DRIVER_INDEX) & 0x3f;
+		DWORD driver = MemUtils::field<DWORD>(car, CAR_DRIVER_INDEX) & 0x3f;
 
 		if (driver >= TWEAKER_CPT_POS_DRIVERS)
 		{
@@ -3103,7 +2989,7 @@ namespace SteeringWheels
 		cockpitMeshOffsetsFor(car, offsets);
 		externalWheelOffsets(car, team, wheelX, wheelY, wheelZ);
 
-		if (cockpitDashPosition)
+		if (dashPosition)
 		{
 			bool set = carIndex >= 0 && carIndex < (int)dashPositions.size() && dashPositions[carIndex].set;
 
@@ -3112,13 +2998,13 @@ namespace SteeringWheels
 			offsets[2] = set ? dashPositions[carIndex].z : GP4_COCKPIT_MESH_OFFSETS[2];
 		}
 
-		float x = wheelX + cockpitMeshScale * (offsets[0] - offsets[3]);
-		float y = wheelY + MemUtils::addressToValue<float>(stWheelY) + cockpitMeshScale * (offsets[1] - offsets[4]);
-		float z = wheelZ + MemUtils::addressToValue<float>(stWheelZ) + cockpitMeshScale * (offsets[2] - offsets[5]);
+		float x = wheelX + wheelScale * (offsets[0] - offsets[3]);
+		float y = wheelY + MemUtils::addressToValue<float>(stWheelY) + wheelScale * (offsets[1] - offsets[4]);
+		float z = wheelZ + MemUtils::addressToValue<float>(stWheelZ) + wheelScale * (offsets[2] - offsets[5]);
 
-		D3DMATRIX world = matrixMultiply(matrixScaling(cockpitDashScale), matrixTranslation(x, y, z));
+		D3DMATRIX world = matrixMultiply(matrixScaling(dashScale), matrixTranslation(x, y, z));
 
-		return matrixMultiply(world, field<D3DMATRIX>(car, CAR_MATRIX));
+		return matrixMultiply(world, MemUtils::field<D3DMATRIX>(car, CAR_MATRIX));
 	}
 
 	// LCD on the viewed car's flat external wheel: the default cockpit wheel, placed where the flat wheel is, places the text
@@ -3134,26 +3020,26 @@ namespace SteeringWheels
 		}
 
 		BYTE* car = carAt(carIndex);
-		int team = car != NULL ? field<int>(car, CAR_TEAM_INDEX) : -1;
+		int team = car != NULL ? MemUtils::field<int>(car, CAR_TEAM_INDEX) : -1;
 
-		if (car == NULL || team < 0 || team >= numTeams || field<BYTE>(car, CAR_WHEEL_VISIBLE) == 0)
+		if (car == NULL || team < 0 || team >= numTeams || MemUtils::field<BYTE>(car, CAR_WHEEL_VISIBLE) == 0)
 		{
 			return;
 		}
 
 		float maxDistance = MemUtils::addressToValue<float>(stWheelMaxDistance);
-		DWORD numEntries = field<DWORD>(lodManager, LOD_NUM_ENTRIES);
+		DWORD numEntries = MemUtils::field<DWORD>(lodManager, LOD_NUM_ENTRIES);
 		BYTE* entry = lodManager + LOD_ENTRIES;
 
 		// Same checks GP4 makes before drawing the car's flat wheel
 		for (DWORD entryIndex = 0; entryIndex < numEntries; entryIndex++, entry += LOD_ENTRY_SIZE)
 		{
-			if (field<int>(entry, LOD_ENTRY_CAR) != carIndex)
+			if (MemUtils::field<int>(entry, LOD_ENTRY_CAR) != carIndex)
 			{
 				continue;
 			}
 
-			if (field<BYTE>(entry, LOD_ENTRY_VISIBLE) != 0 && field<float>(entry, LOD_ENTRY_DISTANCE) < maxDistance)
+			if (MemUtils::field<BYTE>(entry, LOD_ENTRY_VISIBLE) != 0 && MemUtils::field<float>(entry, LOD_ENTRY_DISTANCE) < maxDistance)
 			{
 				if (numDynamicData > 0)
 				{
@@ -3183,7 +3069,7 @@ namespace SteeringWheels
 		}
 
 		// Cockpit patch not active, only the default wheel
-		return field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH);
+		return MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH);
 	}
 
 	BYTE* externalDashMesh(BYTE* cockpit, int carIndex)
@@ -3201,7 +3087,7 @@ namespace SteeringWheels
 			return set == VANILLA ? vanillaDashMesh : dashMeshOf(cockpitSets[set].dash);
 		}
 
-		return field<BYTE*>(cockpit, COCKPIT_DASH_MESH);
+		return MemUtils::field<BYTE*>(cockpit, COCKPIT_DASH_MESH);
 	}
 
 	int findObject(BYTE* mesh, int cockpitObject)
@@ -3346,14 +3232,9 @@ namespace SteeringWheels
 		// The LCD, which the cockpit draws over the steering wheel in its lit pass: names compare without case. A dash's only when
 		// the car's wheel has none, as the wheel's LCD replaces it in the cockpit (the split LCD[n] parts follow the same rule)
 		bool lcdOwned = wheelMesh == NULL || findExternalMeshObjects(wheelMesh).lcds.empty();
-		DWORD numMeshObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
-
-		for (DWORD objectIndex = 0; lcdOwned && field<BYTE*>(mesh, MESH_OBJECTS) != NULL && numMeshObjects <= MAX_MESH_OBJECTS && objectIndex < numMeshObjects; objectIndex++)
+		if (lcdOwned)
 		{
-			if (isLcdObjectName(meshObjectName(mesh, (int)objectIndex)))
-			{
-				meshObjects.lcds.push_back((int)objectIndex);
-			}
+			meshObjects.lcds = findObjectAndParts(mesh, LCD_OBJECT_NAME);
 		}
 
 		OutputGP4PPDebugString("Steering Wheels: 3D external steering wheel uses " + to_string(objects.size()) + " static object(s) (" + to_string(meshObjects.advancedStatics.size()) + " with the advanced car shader), " + to_string(numRevLights) + " rev light(s), " + to_string(numFlagLights) + " flag light(s) and " + to_string(numGears) + " gear(s) of the cockpit " + meshType + " mesh at " + MemUtils::dwordToString(PtrToUlong(mesh)));
@@ -3405,14 +3286,6 @@ namespace SteeringWheels
 	void setStaticObjects(BYTE* mesh, const ExternalMeshObjects& meshObjects, bool visible)
 	{
 		for (int objectIndex : meshObjects.statics)
-		{
-			SetObjectVisibleFunc(mesh, visible ? 1 : 0, objectIndex);
-		}
-	}
-
-	void showObject(BYTE* mesh, int objectIndex, bool visible)
-	{
-		if (objectIndex != -1)
 		{
 			SetObjectVisibleFunc(mesh, visible ? 1 : 0, objectIndex);
 		}
@@ -3488,10 +3361,9 @@ namespace SteeringWheels
 	void drawWheelMesh(BYTE* device, BYTE* mesh)
 	{
 		// The steering wheel shader sets its light map states on a shader change only
-		field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
+		MemUtils::field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
 
-		MeshDrawType draw = *reinterpret_cast<MeshDrawType*>(field<BYTE*>(mesh, 0) + MESH_DRAW);
-		draw(mesh, -1, NULL, 0);
+		drawMeshObject(mesh, -1, NULL, 0);
 	}
 
 	long __stdcall wheelLightMapTransformFunc(BYTE* d3dDevice, DWORD state, const D3DMATRIX* matrix)
@@ -3502,7 +3374,7 @@ namespace SteeringWheels
 			matrix = &externalLightMapMatrix;
 		}
 
-		D3DSetTransformType setTransform = *reinterpret_cast<D3DSetTransformType*>(field<BYTE*>(d3dDevice, 0) + D3DDEVICE8_SET_TRANSFORM);
+		D3DSetTransformType setTransform = *reinterpret_cast<D3DSetTransformType*>(MemUtils::field<BYTE*>(d3dDevice, 0) + D3DDEVICE8_SET_TRANSFORM);
 
 		return setTransform(d3dDevice, state, matrix);
 	}
@@ -3555,9 +3427,9 @@ namespace SteeringWheels
 			ApplyShaderToObjectFunc(mesh, wheelShader, objectIndex, 0);
 		}
 
-		DWORD lightMap = field<DWORD>(wheelShader, SHADER_LIGHT_MAP);
+		DWORD lightMap = MemUtils::field<DWORD>(wheelShader, SHADER_LIGHT_MAP);
 
-		field<int>(wheelShader, SHADER_LIGHT_MAP) = lightMapTexture;
+		MemUtils::field<int>(wheelShader, SHADER_LIGHT_MAP) = lightMapTexture;
 		externalLightMapPass = carSpace;
 		shadowMultiplyPass = true;
 
@@ -3565,7 +3437,7 @@ namespace SteeringWheels
 
 		shadowMultiplyPass = false;
 		externalLightMapPass = false;
-		field<DWORD>(wheelShader, SHADER_LIGHT_MAP) = lightMap;
+		MemUtils::field<DWORD>(wheelShader, SHADER_LIGHT_MAP) = lightMap;
 
 		for (int objectIndex : objects)
 		{
@@ -3573,7 +3445,7 @@ namespace SteeringWheels
 		}
 
 		// The next shader sets its own states again
-		field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
+		MemUtils::field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
 
 		DeviceQueueRenderStateFunc(device, D3DRS_ZWRITEENABLE, zWrite);
 		DeviceQueueRenderStateFunc(device, D3DRS_ZFUNC, zFunc);
@@ -3581,31 +3453,22 @@ namespace SteeringWheels
 		DeviceQueueRenderStateFunc(device, D3DRS_TEXTUREFACTOR, textureFactor);
 	}
 
-	bool objectDrawn(BYTE* mesh, int objectIndex)
-	{
-		BYTE* record = field<BYTE*>(mesh, MESH_OBJECTS) + objectIndex * MESH_OBJECT_SIZE;
-		BYTE* data = field<BYTE*>(record, MESH_OBJECT_DATA);
-
-		return data != NULL && (field<DWORD>(field<BYTE*>(data, OBJECT_DATA_STATES), field<int>(record, MESH_OBJECT_INDEX) * OBJECT_STATE_SIZE) & OBJECT_STATE_DRAWN) != 0;
-	}
-
 	void __fastcall cockpitFirstPassDrawFunc(BYTE* mesh, void* /*edx*/, int objectIndex, void* matrix, char flag)
 	{
 		// original call
-		MeshDrawType draw = *reinterpret_cast<MeshDrawType*>(field<BYTE*>(mesh, 0) + MESH_DRAW);
-		draw(mesh, objectIndex, matrix, flag);
+		drawMeshObject(mesh, objectIndex, matrix, flag);
 
 		BYTE* cockpit = drawMeshesCockpit;
 		BYTE* advancedShader = GetShaderFunc(ADVANCED_CAR_SHADER);
 
 		// Right after the unlit objects of the wheel, before GP4 draws the lit ones over them
-		if (cockpit == NULL || drawMeshesLightMap == -1 || mesh != field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) || advancedShader == NULL
-			|| field<BYTE*>(cockpit, COCKPIT_DEVICE) == NULL || field<BYTE*>(mesh, MESH_OBJECTS) == NULL)
+		if (cockpit == NULL || drawMeshesLightMap == -1 || mesh != MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) || advancedShader == NULL
+			|| MemUtils::field<BYTE*>(cockpit, COCKPIT_DEVICE) == NULL || MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) == NULL)
 		{
 			return;
 		}
 
-		DWORD numObjects = field<DWORD>(mesh, MESH_NUM_OBJECTS);
+		DWORD numObjects = MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
 
 		if (numObjects > MAX_MESH_OBJECTS)
 		{
@@ -3638,7 +3501,7 @@ namespace SteeringWheels
 			SetObjectVisibleFunc(mesh, 1, i);
 		}
 
-		drawShadowPass(field<BYTE*>(cockpit, COCKPIT_DEVICE), mesh, objects, drawMeshesLightMap, false);
+		drawShadowPass(MemUtils::field<BYTE*>(cockpit, COCKPIT_DEVICE), mesh, objects, drawMeshesLightMap, false);
 
 		// Back as the first pass had them, DrawMeshes sets the second pass' next
 		for (DWORD i = 0; i < numObjects; i++)
@@ -3666,7 +3529,7 @@ namespace SteeringWheels
 	void showRevLights(BYTE* mesh, const ExternalMeshObjects& meshObjects, BYTE* car)
 	{
 		// Per car, as cars sharing a mesh have their own revs
-		int numLit = (int)field<BYTE>(car, CAR_REV_LIGHTS) - 1;
+		int numLit = (int)MemUtils::field<BYTE>(car, CAR_REV_LIGHTS) - 1;
 
 		for (int light = 0; light < NUM_REV_LIGHTS; light++)
 		{
@@ -3686,7 +3549,7 @@ namespace SteeringWheels
 		for (int entryIndex = 0; entryIndex < numDynamicData; entryIndex++)
 		{
 			BYTE* data = MemUtils::addressToPtr<BYTE>(carDynamicDataArray + entryIndex * DYNAMIC_DATA_SIZE);
-			int carIndex = (field<BYTE>(data, DYNAMIC_ID) & 0x3f) - 1;
+			int carIndex = (MemUtils::field<BYTE>(data, DYNAMIC_ID) & 0x3f) - 1;
 
 			if (carIndex >= 0 && carIndex < numCars && carDynamicData[carIndex] == NULL)
 			{
@@ -3701,13 +3564,13 @@ namespace SteeringWheels
 		int lights = 0;
 		int flashing = 0;
 
-		if ((field<BYTE>(data, DYNAMIC_RACE_FLAGS) & RACE_FLAGS_YELLOW) != 0)
+		if ((MemUtils::field<BYTE>(data, DYNAMIC_RACE_FLAGS) & RACE_FLAGS_YELLOW) != 0)
 		{
 			lights = 0x08;
 			flashing = 0x0c;
 		}
 
-		if ((field<BYTE>(data, DYNAMIC_FLAGS_122) & FLAGS_122_BLUE) != 0)
+		if ((MemUtils::field<BYTE>(data, DYNAMIC_FLAGS_122) & FLAGS_122_BLUE) != 0)
 		{
 			lights |= 0x10;
 			flashing |= 0x30;
@@ -3715,7 +3578,7 @@ namespace SteeringWheels
 
 		if (lights == 0)
 		{
-			if ((field<BYTE>(data, DYNAMIC_PIT_FLAGS) & PIT_FLAGS_FAILURE) == 0 && (field<BYTE>(data, DYNAMIC_LED_FLAGS) & LED_FLAGS_WARNING) == 0)
+			if ((MemUtils::field<BYTE>(data, DYNAMIC_PIT_FLAGS) & PIT_FLAGS_FAILURE) == 0 && (MemUtils::field<BYTE>(data, DYNAMIC_LED_FLAGS) & LED_FLAGS_WARNING) == 0)
 			{
 				return 0;
 			}
@@ -3733,7 +3596,7 @@ namespace SteeringWheels
 	{
 		BYTE* data = carDynamicData.empty() ? NULL : carDynamicData[carIndex];
 		int lights = data != NULL ? flagLights(data) : 0;
-		int gear = data != NULL ? (int)static_cast<signed char>(field<BYTE>(data, DYNAMIC_GEAR)) + 1 : -1;
+		int gear = data != NULL ? (int)static_cast<signed char>(MemUtils::field<BYTE>(data, DYNAMIC_GEAR)) + 1 : -1;
 
 		for (int light = 0; light < NUM_FLAG_LIGHTS; light++)
 		{
@@ -3774,7 +3637,7 @@ namespace SteeringWheels
 	int bestLapPosition(BYTE* data)
 	{
 		// As GetCarBestLapRank and LcdWritePosition: place of the car id in the best lap order, P1 when the car is not in it
-		BYTE id = field<BYTE>(data, DYNAMIC_ID);
+		BYTE id = MemUtils::field<BYTE>(data, DYNAMIC_ID);
 		BYTE* order = MemUtils::addressToPtr<BYTE>(bestLapOrder);
 		int count = MemUtils::addressToValue<int>(numBestLapOrder);
 
@@ -3801,16 +3664,16 @@ namespace SteeringWheels
 
 		int time;
 
-		if ((field<BYTE>(data, DYNAMIC_LED_FLAGS) & LED_FLAGS_TIME) != 0)
+		if ((MemUtils::field<BYTE>(data, DYNAMIC_LED_FLAGS) & LED_FLAGS_TIME) != 0)
 		{
-			BYTE split = field<BYTE>(data, DYNAMIC_LAST_SPLIT);
+			BYTE split = MemUtils::field<BYTE>(data, DYNAMIC_LAST_SPLIT);
 
 			if (split >= NUM_SPLIT_TIMES)
 			{
 				return;
 			}
 
-			time = field<int>(data, DYNAMIC_SPLIT_TIMES + split * sizeof(DWORD));
+			time = MemUtils::field<int>(data, DYNAMIC_SPLIT_TIMES + split * sizeof(DWORD));
 
 			if (time >= (int)MAX_SPLIT_TIME)
 			{
@@ -3819,7 +3682,7 @@ namespace SteeringWheels
 		}
 		else
 		{
-			DWORD lapStart = field<DWORD>(data, DYNAMIC_LAP_START);
+			DWORD lapStart = MemUtils::field<DWORD>(data, DYNAMIC_LAP_START);
 
 			if (lapStart == LAP_NOT_STARTED)
 			{
@@ -3844,7 +3707,7 @@ namespace SteeringWheels
 		digits[1] = time / 10000 % 6;
 		digits[2] = time / 1000 % 10;
 
-		if ((field<BYTE>(data, DYNAMIC_LED_FLAGS) & LED_FLAGS_TIME) != 0)
+		if ((MemUtils::field<BYTE>(data, DYNAMIC_LED_FLAGS) & LED_FLAGS_TIME) != 0)
 		{
 			digits[3] = time / 100 % 10;
 			digits[4] = time / 10 % 10;
@@ -3858,7 +3721,7 @@ namespace SteeringWheels
 		bool race = MemUtils::addressToValue<BYTE>(sessionType) == SESSION_RACE;
 
 		// Water temperature (LcdWriteEngineTemp, SetWaterDigits): the hundreds digit only exists as Water_A_1
-		DWORD temperature = field<DWORD>(data, DYNAMIC_ENGINE_TEMPERATURE) >> 16;
+		DWORD temperature = MemUtils::field<DWORD>(data, DYNAMIC_ENGINE_TEMPERATURE) >> 16;
 
 		if (temperature > MAX_ENGINE_TEMPERATURE)
 		{
@@ -3875,7 +3738,7 @@ namespace SteeringWheels
 
 		lit[COCKPIT_FUEL_POINT] = true;
 
-		if (!General::IsOpponentsFuelLapsPatched() && race && player != NULL && data != player && (field<BYTE>(player, DYNAMIC_STATE) & STATE_NOT_ACTIVE) == 0)
+		if (!General::IsOpponentsFuelLapsPatched() && race && player != NULL && data != player && (MemUtils::field<BYTE>(player, DYNAMIC_STATE) & STATE_NOT_ACTIVE) == 0)
 		{
 			lit[COCKPIT_FUEL_F_MINUS] = true;
 			lit[COCKPIT_FUEL_A_MINUS] = true;
@@ -3884,7 +3747,7 @@ namespace SteeringWheels
 		}
 		else
 		{
-			DWORD fuel = (field<BYTE>(data, DYNAMIC_LCD_FLAGS_8B) & LCD_FLAGS_8B_MENU_FUEL) != 0 ? field<WORD>(data, DYNAMIC_MENU_FUEL_LAPS) : field<WORD>(data, DYNAMIC_FUEL_LAPS);
+			DWORD fuel = (MemUtils::field<BYTE>(data, DYNAMIC_LCD_FLAGS_8B) & LCD_FLAGS_8B_MENU_FUEL) != 0 ? MemUtils::field<WORD>(data, DYNAMIC_MENU_FUEL_LAPS) : MemUtils::field<WORD>(data, DYNAMIC_FUEL_LAPS);
 			DWORD laps = fuel >> 6;
 
 			if (laps > MAX_FUEL_LAPS)
@@ -3902,7 +3765,7 @@ namespace SteeringWheels
 		}
 
 		// Position (LcdWritePosition, UpdateDisplayObjects): race position, otherwise best lap order
-		int position = race ? (field<BYTE>(data, DYNAMIC_RACE_POSITION) >> 1) + 1 : bestLapPosition(data);
+		int position = race ? (MemUtils::field<BYTE>(data, DYNAMIC_RACE_POSITION) >> 1) + 1 : bestLapPosition(data);
 
 		lit[COCKPIT_POSITION_P] = true;
 
@@ -3913,7 +3776,7 @@ namespace SteeringWheels
 		}
 
 		// Lap (LcdWriteLapsDone, SetLapDigits): no leading zero
-		int lap = field<BYTE>(data, DYNAMIC_CURRENT_LAP) % 100;
+		int lap = MemUtils::field<BYTE>(data, DYNAMIC_CURRENT_LAP) % 100;
 
 		if (lap >= 10)
 		{
@@ -3936,7 +3799,7 @@ namespace SteeringWheels
 		}
 
 		// Speed (CalcDashSpeedDigits, UpdateDisplayObjects): three digits, leading zeros shown
-		DWORD speed = field<DWORD>(data, DYNAMIC_SPEED);
+		DWORD speed = MemUtils::field<DWORD>(data, DYNAMIC_SPEED);
 
 		if ((int)speed < 0)
 		{
@@ -3958,7 +3821,7 @@ namespace SteeringWheels
 		lit[driven ? COCKPIT_DRIVER_STATUS_RED : COCKPIT_DRIVER_STATUS_OFF] = true;
 
 		// Warning lights (SetWarningLights)
-		WORD damage = field<WORD>(data, DYNAMIC_DAMAGE);
+		WORD damage = MemUtils::field<WORD>(data, DYNAMIC_DAMAGE);
 
 		for (int bit = 0; bit < 16; bit++)
 		{
@@ -3969,7 +3832,7 @@ namespace SteeringWheels
 		}
 
 		// Pit light (GetPitLightState): own, otherwise in a race the active team-mate's (car ids pair up 1 / 2, 3 / 4, ...)
-		if ((field<BYTE>(data, DYNAMIC_PIT_LIGHT_FLAGS) & PIT_LIGHT) != 0)
+		if ((MemUtils::field<BYTE>(data, DYNAMIC_PIT_LIGHT_FLAGS) & PIT_LIGHT) != 0)
 		{
 			lit[COCKPIT_PIT_1] = true;
 		}
@@ -3978,7 +3841,7 @@ namespace SteeringWheels
 			int mateIndex = carIndex ^ 1;
 			BYTE* mate = mateIndex < numCars ? carDynamicData[mateIndex] : NULL;
 
-			if (mate != NULL && (field<BYTE>(mate, DYNAMIC_STATE) & STATE_NOT_ACTIVE) == 0 && (field<BYTE>(mate, DYNAMIC_PIT_LIGHT_FLAGS) & PIT_LIGHT) != 0)
+			if (mate != NULL && (MemUtils::field<BYTE>(mate, DYNAMIC_STATE) & STATE_NOT_ACTIVE) == 0 && (MemUtils::field<BYTE>(mate, DYNAMIC_PIT_LIGHT_FLAGS) & PIT_LIGHT) != 0)
 			{
 				lit[COCKPIT_PIT_2] = true;
 			}
@@ -4010,9 +3873,9 @@ namespace SteeringWheels
 	// UseCockpitDash: the dash at rest, no track shadow, the cockpit's object states left as they were
 	void drawExternalDash(BYTE* device, BYTE* shader, BYTE* mesh, BYTE* wheelMesh, BYTE* car, int carIndex, int lightMapTexture, const D3DMATRIX& world)
 	{
-		DWORD numObjects = mesh != NULL ? field<DWORD>(mesh, MESH_NUM_OBJECTS) : 0;
+		DWORD numObjects = mesh != NULL ? MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS) : 0;
 
-		if (mesh == NULL || field<BYTE*>(mesh, MESH_OBJECTS) == NULL || numObjects == 0 || numObjects > MAX_MESH_OBJECTS)
+		if (mesh == NULL || MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) == NULL || numObjects == 0 || numObjects > MAX_MESH_OBJECTS)
 		{
 			return;
 		}
@@ -4092,13 +3955,13 @@ namespace SteeringWheels
 				SetObjectVisibleFunc(mesh, 0, objectIndex);
 			}
 
-			field<int>(shader, SHADER_LIGHT_MAP) = lightMapTexture;
+			MemUtils::field<int>(shader, SHADER_LIGHT_MAP) = lightMapTexture;
 			externalLightMapPass = true;
 
 			drawWheelMesh(device, mesh);
 
 			externalLightMapPass = false;
-			field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
+			MemUtils::field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
 
 			// The advanced car shader objects darkened by it too
 			if (wheelShaderFlushPatched && !advancedObjects.empty())
@@ -4128,7 +3991,7 @@ namespace SteeringWheels
 		}
 		else
 		{
-			field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
+			MemUtils::field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
 			drawWheelMesh(device, mesh);
 		}
 
@@ -4161,18 +4024,18 @@ namespace SteeringWheels
 		}
 
 		int numMeshCars = 0;
-		DWORD lightMap = field<DWORD>(shader, SHADER_LIGHT_MAP);
+		DWORD lightMap = MemUtils::field<DWORD>(shader, SHADER_LIGHT_MAP);
 		DWORD normalizeNormals = 0;
 		DWORD advCarLightMapPass = 0;
-		D3DMATRIX worldMatrix = field<D3DMATRIX>(device, DEVICE_WORLD_MATRIX);
+		D3DMATRIX worldMatrix = MemUtils::field<D3DMATRIX>(device, DEVICE_WORLD_MATRIX);
 		float maxDistance = MemUtils::addressToValue<float>(stWheelMaxDistance);
-		DWORD numEntries = field<DWORD>(lodManager, LOD_NUM_ENTRIES);
+		DWORD numEntries = MemUtils::field<DWORD>(lodManager, LOD_NUM_ENTRIES);
 		BYTE* entry = lodManager + LOD_ENTRIES;
 
 		// Same car selection as the flat external wheels
 		for (DWORD entryIndex = 0; entryIndex < numEntries; entryIndex++, entry += LOD_ENTRY_SIZE)
 		{
-			int carIndex = field<int>(entry, LOD_ENTRY_CAR);
+			int carIndex = MemUtils::field<int>(entry, LOD_ENTRY_CAR);
 
 			if ((skipCar != -1 && carIndex == skipCar) || carIndex < 0 || carIndex >= numCars)
 			{
@@ -4181,12 +4044,12 @@ namespace SteeringWheels
 
 			BYTE* car = carAt(carIndex);
 
-			if (car == NULL || field<BYTE>(entry, LOD_ENTRY_VISIBLE) == 0 || !(field<float>(entry, LOD_ENTRY_DISTANCE) < maxDistance) || field<BYTE>(car, CAR_WHEEL_VISIBLE) == 0)
+			if (car == NULL || MemUtils::field<BYTE>(entry, LOD_ENTRY_VISIBLE) == 0 || !(MemUtils::field<float>(entry, LOD_ENTRY_DISTANCE) < maxDistance) || MemUtils::field<BYTE>(car, CAR_WHEEL_VISIBLE) == 0)
 			{
 				continue;
 			}
 
-			int team = field<int>(car, CAR_TEAM_INDEX);
+			int team = MemUtils::field<int>(car, CAR_TEAM_INDEX);
 
 			BYTE* mesh = externalWheelMesh(cockpit, carIndex);
 
@@ -4198,8 +4061,8 @@ namespace SteeringWheels
 			if (numMeshCars == 0)
 			{
 				// No light map unless the car is in a track shadow, and normals kept unit length on the scaled mesh
-				field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
-				field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
+				MemUtils::field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
+				MemUtils::field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
 
 				DeviceGetRenderStateFunc(device, D3DRS_NORMALIZENORMALS, &normalizeNormals);
 				DeviceQueueRenderStateFunc(device, D3DRS_NORMALIZENORMALS, 1);
@@ -4210,7 +4073,7 @@ namespace SteeringWheels
 			}
 
 			const ExternalMeshObjects& wheelObjects = findExternalMeshObjects(mesh);
-			int lightMapTexture = field<int>(car, CAR_WHEEL_TEXTURE);	// the car's track shadow, not yet replaced by the flat wheel textures
+			int lightMapTexture = MemUtils::field<int>(car, CAR_WHEEL_TEXTURE);	// the car's track shadow, not yet replaced by the flat wheel textures
 
 			showStaticObjects(mesh, wheelObjects);
 
@@ -4229,7 +4092,7 @@ namespace SteeringWheels
 				projection._41 = 0.5f;
 				projection._42 = 0.35f;
 
-				externalLightMapMatrix = matrixMultiply(matrixMultiply(field<D3DMATRIX>(device, DEVICE_INVERSE_VIEW), matrixInverseAffine(field<D3DMATRIX>(car, CAR_MATRIX))), projection);
+				externalLightMapMatrix = matrixMultiply(matrixMultiply(MemUtils::field<D3DMATRIX>(device, DEVICE_INVERSE_VIEW), matrixInverseAffine(MemUtils::field<D3DMATRIX>(car, CAR_MATRIX))), projection);
 
 				hideLitObjects(mesh, wheelObjects);
 
@@ -4239,13 +4102,13 @@ namespace SteeringWheels
 					showObject(mesh, objectIndex, false);
 				}
 
-				field<int>(shader, SHADER_LIGHT_MAP) = lightMapTexture;
+				MemUtils::field<int>(shader, SHADER_LIGHT_MAP) = lightMapTexture;
 				externalLightMapPass = true;
 
 				drawWheelMesh(device, mesh);
 
 				externalLightMapPass = false;
-				field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
+				MemUtils::field<DWORD>(shader, SHADER_LIGHT_MAP) = 0xffffffff;
 
 				// The advanced car shader objects darkened by the track shadow too, before the lit ones are drawn over them
 				if (wheelShaderFlushPatched && !wheelObjects.advancedStatics.empty())
@@ -4299,19 +4162,19 @@ namespace SteeringWheels
 			}
 
 			// Only the viewed car's wheel, and not in the cockpit, where GP4 draws the LCD itself
-			if (externalLcd && carIndex == viewedCar() && MemUtils::addressToValue<BYTE>(currentCamera) != CAMERA_COCKPIT)
+			if (showLcd && carIndex == viewedCar() && MemUtils::addressToValue<BYTE>(currentCamera) != CAMERA_COCKPIT)
 			{
 				drawExternalLcd(device, mesh, useCockpitDash ? externalDashMesh(cockpit, carIndex) : NULL, world, carIndex);
 			}
 
 			meshCars[numMeshCars] = car;
-			oldWheelVisible[numMeshCars] = field<BYTE>(car, CAR_WHEEL_VISIBLE);
+			oldWheelVisible[numMeshCars] = MemUtils::field<BYTE>(car, CAR_WHEEL_VISIBLE);
 			numMeshCars++;
 
 			// Without the gloves patch GP4 skips the car, gloves and arms included
 			if (!glovesPatched)
 			{
-				field<BYTE>(car, CAR_WHEEL_VISIBLE) = 0;
+				MemUtils::field<BYTE>(car, CAR_WHEEL_VISIBLE) = 0;
 			}
 		}
 
@@ -4325,8 +4188,8 @@ namespace SteeringWheels
 
 			drawnMeshes.clear();
 
-			field<DWORD>(shader, SHADER_LIGHT_MAP) = lightMap;
-			field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
+			MemUtils::field<DWORD>(shader, SHADER_LIGHT_MAP) = lightMap;
+			MemUtils::field<BYTE*>(device, DEVICE_CURRENT_SHADER) = NULL;
 
 			DeviceQueueRenderStateFunc(device, D3DRS_NORMALIZENORMALS, normalizeNormals);
 
@@ -4336,13 +4199,13 @@ namespace SteeringWheels
 			CockpitSetMeshTransformsFunc(cockpit, cockpit + COCKPIT_ROTATION_MATRIX, cockpit + COCKPIT_WORLD_MATRIX);
 
 			// Same world transform restore the flat external wheels do
-			BYTE* d3dDevice = field<BYTE*>(device, DEVICE_D3D_DEVICE);
+			BYTE* d3dDevice = MemUtils::field<BYTE*>(device, DEVICE_D3D_DEVICE);
 
-			field<D3DMATRIX>(device, DEVICE_WORLD_MATRIX) = worldMatrix;
+			MemUtils::field<D3DMATRIX>(device, DEVICE_WORLD_MATRIX) = worldMatrix;
 
 			if (d3dDevice != NULL)
 			{
-				D3DSetTransformType setTransform = *reinterpret_cast<D3DSetTransformType*>(field<BYTE*>(d3dDevice, 0) + D3DDEVICE8_SET_TRANSFORM);
+				D3DSetTransformType setTransform = *reinterpret_cast<D3DSetTransformType*>(MemUtils::field<BYTE*>(d3dDevice, 0) + D3DDEVICE8_SET_TRANSFORM);
 				setTransform(d3dDevice, D3DTS_WORLD, &worldMatrix);
 			}
 		}
@@ -4471,74 +4334,74 @@ namespace SteeringWheels
 
 		try
 		{
-			useCockpitMesh = externalCockpitSetting(iniSettings, "UseCockpitWheel", "UseCockpitMesh").getAs<bool>();
+			useCockpitWheel = externalCockpitSetting(iniSettings, "UseCockpitWheel", "UseCockpitMesh").getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("UseCockpitWheel " + EXTERNAL_COCKPIT_NAME + ": " + (useCockpitMesh ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString("UseCockpitWheel " + EXTERNAL_COCKPIT_NAME + ": " + (useCockpitWheel ? "Enabled" : "Disabled"));
 
 		try
 		{
-			cockpitMeshScale = externalCockpitSetting(iniSettings, "WheelScale", "CockpitMeshScale").getAs<float>();
+			wheelScale = externalCockpitSetting(iniSettings, "WheelScale", "CockpitMeshScale").getAs<float>();
 		}
 		catch (exception ex) {}
 
-		if (!(cockpitMeshScale > 0.0f))
+		if (!(wheelScale > 0.0f))
 		{
-			OutputGP4PPDebugString("Invalid WheelScale " + to_string(cockpitMeshScale) + ", using default");
+			OutputGP4PPDebugString("Invalid WheelScale " + to_string(wheelScale) + ", using default");
 
-			cockpitMeshScale = DEFAULT_COCKPIT_MESH_SCALE;
+			wheelScale = DEFAULT_WHEEL_SCALE;
 		}
 
-		OutputGP4PPDebugString("WheelScale " + EXTERNAL_COCKPIT_NAME + ": " + to_string(cockpitMeshScale));
+		OutputGP4PPDebugString("WheelScale " + EXTERNAL_COCKPIT_NAME + ": " + to_string(wheelScale));
 
 		try
 		{
-			externalLcd = externalCockpitSetting(iniSettings, "ShowLCD").getAs<bool>();
+			showLcd = externalCockpitSetting(iniSettings, "ShowLCD").getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("ShowLCD " + EXTERNAL_COCKPIT_NAME + ": " + (externalLcd ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString("ShowLCD " + EXTERNAL_COCKPIT_NAME + ": " + (showLcd ? "Enabled" : "Disabled"));
 
 		// Drawn with the 3D external wheels only
 		try
 		{
-			useCockpitDash = useCockpitMesh && externalCockpitSetting(iniSettings, "UseCockpitDash").getAs<bool>();
+			useCockpitDash = useCockpitWheel && externalCockpitSetting(iniSettings, "UseCockpitDash").getAs<bool>();
 		}
 		catch (exception ex) {}
 
 		OutputGP4PPDebugString("UseCockpitDash " + EXTERNAL_COCKPIT_NAME + ": " + (useCockpitDash ? "Enabled" : "Disabled"));
 
 		// The dash's own scale, around its origin; the dash's offset from the wheel stays at the wheel's scale
-		cockpitDashScale = cockpitMeshScale;
+		dashScale = wheelScale;
 
 		try
 		{
-			float dashScale = externalCockpitSetting(iniSettings, "DashScale").getAs<float>();
+			float scale = externalCockpitSetting(iniSettings, "DashScale").getAs<float>();
 
-			if (dashScale > 0.0f)
+			if (scale > 0.0f)
 			{
-				cockpitDashScale = dashScale;
+				dashScale = scale;
 			}
 			else
 			{
-				OutputGP4PPDebugString("Invalid DashScale " + to_string(dashScale) + ", using WheelScale");
+				OutputGP4PPDebugString("Invalid DashScale " + to_string(scale) + ", using WheelScale");
 			}
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("DashScale " + EXTERNAL_COCKPIT_NAME + ": " + to_string(cockpitDashScale));
+		OutputGP4PPDebugString("DashScale " + EXTERNAL_COCKPIT_NAME + ": " + to_string(dashScale));
 
 		if (useCockpitDash)
 		{
 			try
 			{
-				cockpitDashPosition = externalCockpitSetting(iniSettings, "DashPosition").getAs<bool>();
+				dashPosition = externalCockpitSetting(iniSettings, "DashPosition").getAs<bool>();
 			}
 			catch (exception ex) {}
 		}
 
-		OutputGP4PPDebugString("DashPosition " + EXTERNAL_COCKPIT_NAME + ": " + (cockpitDashPosition ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString("DashPosition " + EXTERNAL_COCKPIT_NAME + ": " + (dashPosition ? "Enabled" : "Disabled"));
 
 		try
 		{
@@ -4549,7 +4412,7 @@ namespace SteeringWheels
 		OutputGP4PPDebugString("GlovesPosition " + EXTERNAL_COCKPIT_NAME + ": " + (glovesPosition ? "Enabled" : "Disabled"));
 
 		// One per-car file for both positions
-		if (glovesPosition || cockpitDashPosition)
+		if (glovesPosition || dashPosition)
 		{
 			string iniFileName = "ExternalCockpits.ini";
 
@@ -4563,7 +4426,7 @@ namespace SteeringWheels
 
 			// Without the file neither has positions: the gloves stay where GP4 puts them, the dashes keep CptDashPos or GP4's offset
 			glovesPosition = glovesPosition && loaded;
-			cockpitDashPosition = cockpitDashPosition && loaded;
+			dashPosition = dashPosition && loaded;
 
 			OutputGP4PPDebugString((loaded ? "Loaded " : "Failed to open ") + EXTERNAL_COCKPIT_NAME + " INI: " + iniFileName);
 		}
@@ -4743,7 +4606,7 @@ namespace SteeringWheels
 		bool lcdColourEnabled = lcdIndividual || lcdColour.getColour() != 0;
 		bool lcdScaleEnabled = lcdIndividual || lcdScale != 1.0f;
 		bool cockpitEnabled = cockpitSettings.enabled || dashSettings.enabled || lcdSettings.enabled || lcdColourEnabled || lcdScaleEnabled || advancedCarShader;
-		bool externalEnabled = externalSettings.enabled || useCockpitMesh || externalLcd || glovesPosition;
+		bool externalEnabled = externalSettings.enabled || useCockpitWheel || showLcd || glovesPosition;
 		bool countsRead = (externalEnabled || cockpitEnabled) && readCarCounts();
 
 		// LCD font: GP4 creates it after this, in D3D_Init and on every language change
@@ -4752,7 +4615,7 @@ namespace SteeringWheels
 			// Sizes GP4 cannot build without overflowing its glyph texture
 			if (lcdFontSize > GP4_MAX_LCD_FONT_SIZE)
 			{
-				if (memcmp(MemUtils::addressToPtr<BYTE>(glyphPageCharCountPush), glyphPageCharCountBytes, sizeof(glyphPageCharCountBytes)) == 0)
+				if (MemUtils::bytesMatch(glyphPageCharCountPush, glyphPageCharCountBytes))
 				{
 					MemUtils::patchAddress((LPVOID)glyphPageCharCountPush, glyphPageCharCountPatch, sizeof(glyphPageCharCountPatch));
 
@@ -4803,7 +4666,7 @@ namespace SteeringWheels
 				MemUtils::injectFunctionCall(renderCarSteeringWheelsCall, PtrToUlong(renderCarSteeringWheelsFunc), VAR_NAME(renderCarSteeringWheelsFunc));
 
 				// Gears and flags of the 3D wheels and the external LCD only, the rest of the patch does not need the car physics data
-				if (useCockpitMesh || externalLcd)
+				if (useCockpitWheel || showLcd)
 				{
 					readDynamicDataCount();
 				}
@@ -4811,40 +4674,28 @@ namespace SteeringWheels
 				bool glovesOffsetsLoaded = glovesPosition && (numGlovesCars = loadCarPositions("GlovesPosition", "gloves offset", glovesOffsets)) > 0;
 
 				// GP4's gloves and arms on the 3D wheels, without it those cars skip the flat renderer, and the glove positions of every car
-				if (useCockpitMesh || glovesOffsetsLoaded)
+				if (useCockpitWheel || glovesOffsetsLoaded)
 				{
 					if (readWheelBlockCount())
 					{
-						BYTE indexBlockAddPatch[] = { 0xe9, 0x00, 0x00, 0x00, 0x00, 0x90 };
-						BYTE vertexUnlockPatch[] = { 0xe9, 0x00, 0x00, 0x00, 0x00, 0x90 };
-						DWORD indexBlockAddOffset = PtrToUlong(wheelIndexBlockAddFunc) - wheelIndexBlockAdd - 5;
-						DWORD vertexUnlockOffset = PtrToUlong(wheelVertexUnlockFunc) - wheelVertexUnlock - 5;
-
-						memcpy(&indexBlockAddPatch[1], &indexBlockAddOffset, sizeof(DWORD));
-						memcpy(&vertexUnlockPatch[1], &vertexUnlockOffset, sizeof(DWORD));
-
-						MemUtils::patchAddress((LPVOID)wheelIndexBlockAdd, indexBlockAddPatch, sizeof(indexBlockAddPatch));
-						MemUtils::patchAddress((LPVOID)wheelVertexUnlock, vertexUnlockPatch, sizeof(vertexUnlockPatch));
+						// Jumps over the 6-byte add and call instructions
+						MemUtils::rerouteFunction(wheelIndexBlockAdd, PtrToUlong(wheelIndexBlockAddFunc), 6, VAR_NAME(wheelIndexBlockAddFunc));
+						MemUtils::rerouteFunction(wheelVertexUnlock, PtrToUlong(wheelVertexUnlockFunc), 6, VAR_NAME(wheelVertexUnlockFunc));
 
 						glovesPatched = true;
 					}
 				}
 
-				if (useCockpitMesh)
+				if (useCockpitWheel)
 				{
 					OutputGP4PPDebugString("Steering Wheels: gloves and arms on the 3D external steering wheels : " + string(glovesPatched ? "Applied" : "Not applied"));
 
 					// Track shadows on the 3D wheels: the light map of the steering wheel shader projected in car space
-					BYTE* lightMapCall = MemUtils::addressToPtr<BYTE>(wheelLightMapTransformCall);
-
-					if (memcmp(lightMapCall, wheelLightMapTransformBytes, sizeof(wheelLightMapTransformBytes)) == 0
-						&& memcmp(lightMapCall - 5, wheelLightMapTransformArgs, sizeof(wheelLightMapTransformArgs)) == 0)
+					if (MemUtils::bytesMatch(wheelLightMapTransformCall, wheelLightMapTransformBytes)
+						&& MemUtils::bytesMatch(wheelLightMapTransformCall - 5, wheelLightMapTransformArgs))
 					{
-						BYTE lightMapPatch[] = { 0xe8, 0x00, 0x00, 0x00, 0x00, 0x90 };
-						DWORD lightMapOffset = PtrToUlong(wheelLightMapTransformFunc) - wheelLightMapTransformCall - 5;
-
-						memcpy(&lightMapPatch[1], &lightMapOffset, sizeof(DWORD));
-						MemUtils::patchAddress((LPVOID)wheelLightMapTransformCall, lightMapPatch, sizeof(lightMapPatch));
+						// A call over the 6-byte call [edx+0x94]
+						MemUtils::injectFunctionCall(wheelLightMapTransformCall, PtrToUlong(wheelLightMapTransformFunc), 6, VAR_NAME(wheelLightMapTransformFunc));
 
 						wheelLightMapPatched = true;
 					}
@@ -4857,7 +4708,7 @@ namespace SteeringWheels
 					OutputGP4PPDebugString("Steering Wheels: gloves position for " + to_string(numGlovesCars) + " car(s) : " + string(glovesOffsetsLoaded && glovesPatched ? "Applied" : "Not applied"));
 				}
 
-				if (cockpitDashPosition)
+				if (dashPosition)
 				{
 					numDashPositionCars = loadCarPositions("DashPosition", "cockpit dash position", dashPositions);
 
@@ -4869,7 +4720,7 @@ namespace SteeringWheels
 		}
 
 		// Track shadows on the advanced car shader objects of the steering wheels: the steering wheel shader's flush, and the cockpit draw
-		if (countsRead && (useCockpitMesh || advancedCarShader))
+		if (countsRead && (useCockpitWheel || advancedCarShader))
 		{
 			if (checkCallTarget(wheelShaderFlushCall, DeviceFlushState, "CGP4SteeringWheelShader::Render FlushQueuedStates"))
 			{
@@ -4878,19 +4729,13 @@ namespace SteeringWheels
 				wheelShaderFlushPatched = true;
 			}
 
-			BYTE* firstPassDraw = MemUtils::addressToPtr<BYTE>(cockpitFirstPassDraw);
-
 			if (wheelShaderFlushPatched && advancedCarShader && checkCallTarget(cockpitDrawMeshesCall, CockpitDrawMeshes, "CGP4Cockpit::DrawMeshes")
-				&& memcmp(firstPassDraw, cockpitFirstPassDrawBytes, sizeof(cockpitFirstPassDrawBytes)) == 0)
+				&& MemUtils::bytesMatch(cockpitFirstPassDraw, cockpitFirstPassDrawBytes))
 			{
 				MemUtils::injectFunctionCall(cockpitDrawMeshesCall, PtrToUlong(cockpitDrawMeshesFunc), VAR_NAME(cockpitDrawMeshesFunc));
 
 				// The shadow pass between DrawMeshes' unlit and lit draws
-				BYTE firstPassPatch[] = { 0xe8, 0x00, 0x00, 0x00, 0x00 };
-				DWORD firstPassOffset = PtrToUlong(cockpitFirstPassDrawFunc) - cockpitFirstPassDraw - 5;
-
-				memcpy(&firstPassPatch[1], &firstPassOffset, sizeof(DWORD));
-				MemUtils::patchAddress((LPVOID)cockpitFirstPassDraw, firstPassPatch, sizeof(firstPassPatch));
+				MemUtils::injectFunctionCall(cockpitFirstPassDraw, PtrToUlong(cockpitFirstPassDrawFunc), VAR_NAME(cockpitFirstPassDrawFunc));
 
 				cockpitShadowPatched = true;
 			}
@@ -4899,7 +4744,7 @@ namespace SteeringWheels
 		}
 
 		// LCD on the external wheel: its labels are drawn on the screen during our pass only
-		if (externalLcd && externalPatched)
+		if (showLcd && externalPatched)
 		{
 			bool textCalls = true;
 
@@ -4920,7 +4765,7 @@ namespace SteeringWheels
 
 			OutputGP4PPDebugString("Steering Wheels: external LCD labels on the screen : " + string(lcdTextDepthPatched ? "Applied" : "Not applied"));
 
-			bool zEnableCall = memcmp(MemUtils::addressToPtr<BYTE>(lcdTextZEnableCall - sizeof(lcdTextZEnableArgs)), lcdTextZEnableArgs, sizeof(lcdTextZEnableArgs)) == 0
+			bool zEnableCall = MemUtils::bytesMatch(lcdTextZEnableCall - sizeof(lcdTextZEnableArgs), lcdTextZEnableArgs)
 				&& checkCallTarget(lcdTextZEnableCall, DeviceQueueRenderState, "CGP4Font::EndScene ZENABLE");
 
 			if (zEnableCall)
@@ -4975,11 +4820,9 @@ namespace SteeringWheels
 				// Advanced car shader: GP4 applies it to the whole wheel, the mesh loading puts the lit objects back on the cockpit shader
 				if (advancedCarShader)
 				{
-					if (memcmp(MemUtils::addressToPtr<BYTE>(cockpitWheelShaderPush), cockpitWheelShaderPushBytes, sizeof(cockpitWheelShaderPushBytes)) == 0)
+					if (MemUtils::bytesMatch(cockpitWheelShaderPush, cockpitWheelShaderPushBytes))
 					{
-						BYTE advancedShader = ADVANCED_CAR_SHADER;
-
-						MemUtils::patchAddress((LPVOID)(cockpitWheelShaderPush + 1), &advancedShader, sizeof(BYTE));
+						MemUtils::patchValue(cockpitWheelShaderPush + 1, ADVANCED_CAR_SHADER);
 
 						advancedCarShaderPatched = true;
 					}

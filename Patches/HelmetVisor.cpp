@@ -11,13 +11,17 @@ using namespace GP4PP;
 namespace HelmetVisor
 {
 	//Vars and Data Addresses
-	DWORD helmetColoursBaseAddress = 0x00644030;
+	DWORD helmetColoursBaseAddress = 0x00644030;	// VisorColours, VisorColour[22]: tint colour and transparency per car slot (team * 2 + driver)
+	const int NUM_VISOR_COLOURS = 22;				// the table's size, fixed in GP4.exe's data (not the car count)
+	const DWORD VISOR_COLOUR_SIZE = 0x8;
+
+	// CGP4Car::InitCarRenderState?, the table's only reader: fld [eax + 0x644034] - mov esi, [eax + 0x644030]
+	DWORD visorColoursRead = 0x00486e80;
+	BYTE visorColoursReadBytes[] = { 0xd9, 0x80, 0x34, 0x40, 0x64, 0x00, 0x8b, 0xb0, 0x30, 0x40, 0x64, 0x00 };
 
 	//Storage variables
 	bool individualHelmetVisorColours = true;
 	std::vector<CGP4Glass> helmetVisorGlassData;
-
-	DWORD colour = 0x00000000;
 
 	void LoadSettings(IniFile iniSettings, std::string basePath)
 	{
@@ -60,7 +64,7 @@ namespace HelmetVisor
 			}
 		}
 
-		for (int i = 1; i <= 22; i++)
+		for (int i = 1; i <= NUM_VISOR_COLOURS; i++)
 		{
 			glass = defaultGlass;
 
@@ -76,14 +80,18 @@ namespace HelmetVisor
 
 	void ApplyPatches()
 	{
-		for (int i = 0; i < 22; i++)
+		// Only while GP4 reads the table from there: a tool that moves or resizes it changes this code
+		if (!MemUtils::bytesMatch(visorColoursRead, visorColoursReadBytes))
 		{
-			//Patch Helmet Visor Colours
-			colour = helmetVisorGlassData[i].colour;
-			MemUtils::patchAddress((LPVOID)(helmetColoursBaseAddress + i * 0x8), MemUtils::toBytes<DWORD>(colour), sizeof(DWORD));
+			OutputGP4PPDebugString("Helmet Visor: unexpected bytes at " + MemUtils::dwordToString(visorColoursRead) + " (InitCarRenderState? VisorColours read), patch not applied");
+			return;
+		}
 
-			//Patch Helmet Visor Transparency
-			MemUtils::patchAddress((LPVOID)(helmetColoursBaseAddress + 0x4 + i * 0x8), MemUtils::toBytes<float>(helmetVisorGlassData[i].transparencyMultiplier), sizeof(float));
+		for (int i = 0; i < NUM_VISOR_COLOURS; i++)
+		{
+			//Patch Helmet Visor Colour and Transparency
+			MemUtils::patchValue(helmetColoursBaseAddress + i * VISOR_COLOUR_SIZE, (DWORD)helmetVisorGlassData[i].colour);
+			MemUtils::patchValue(helmetColoursBaseAddress + 0x4 + i * VISOR_COLOUR_SIZE, helmetVisorGlassData[i].transparencyMultiplier);
 		}
 	}
 }

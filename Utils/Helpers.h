@@ -7,11 +7,6 @@ using namespace std;
 
 namespace GP4PP
 {
-	struct CGP4MeshShaderData {
-		DWORD* shader;
-		DWORD params[8];
-	};
-
 	inline void OutputGP4PPDebugString(const string& message)
 	{
 		OutputDebugStringA(("GP4++: " + message).c_str());

@@ -45,12 +45,12 @@ namespace {
 		OutputGP4PPDebugString("Address of new Vertex Buffer: " + messageBuilder.str());
 
 		//Patch exe for new vertex buffer
-		MemUtils::patchAddress((LPVOID)0x004F929A, MemUtils::toBytes<LPBYTE>(pitcrewVertexBuffer), sizeof(pitcrewVertexBuffer));
-		MemUtils::patchAddress((LPVOID)0x004F92F5, MemUtils::toBytes<LPBYTE>(pitcrewVertexBuffer), sizeof(pitcrewVertexBuffer));
+		MemUtils::patchValue(0x004F929A, pitcrewVertexBuffer);
+		MemUtils::patchValue(0x004F92F5, pitcrewVertexBuffer);
 		pitcrewVertexBuffer += 4;
-		MemUtils::patchAddress((LPVOID)0x004F92FE, MemUtils::toBytes<LPBYTE>(pitcrewVertexBuffer), sizeof(pitcrewVertexBuffer));
+		MemUtils::patchValue(0x004F92FE, pitcrewVertexBuffer);
 		pitcrewVertexBuffer += 4;
-		MemUtils::patchAddress((LPVOID)0x004F9307, MemUtils::toBytes<LPBYTE>(pitcrewVertexBuffer), sizeof(pitcrewVertexBuffer));
+		MemUtils::patchValue(0x004F9307, pitcrewVertexBuffer);
 
 		LPBYTE pitcrewNormalsBuffer = (LPBYTE)VirtualAlloc(NULL, 65536 * 4 * 3, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 		if (!pitcrewNormalsBuffer) {
@@ -66,23 +66,23 @@ namespace {
 		OutputGP4PPDebugString("Address of new Normals Buffer: " + messageBuilder.str());
 
 		//Patch exe for new normals buffer
-		MemUtils::patchAddress((LPVOID)0x004F92A1, MemUtils::toBytes<LPBYTE>(pitcrewNormalsBuffer), sizeof(pitcrewNormalsBuffer));
-		MemUtils::patchAddress((LPVOID)0x004F8187, MemUtils::toBytes<LPBYTE>(pitcrewNormalsBuffer), sizeof(pitcrewNormalsBuffer));
-		MemUtils::patchAddress((LPVOID)0x004F92D8, MemUtils::toBytes<LPBYTE>(pitcrewNormalsBuffer), sizeof(pitcrewNormalsBuffer));
+		MemUtils::patchValue(0x004F92A1, pitcrewNormalsBuffer);
+		MemUtils::patchValue(0x004F8187, pitcrewNormalsBuffer);
+		MemUtils::patchValue(0x004F92D8, pitcrewNormalsBuffer);
 		pitcrewNormalsBuffer += 4;
-		MemUtils::patchAddress((LPVOID)0x004F92E4, MemUtils::toBytes<LPBYTE>(pitcrewNormalsBuffer), sizeof(pitcrewNormalsBuffer));
-		MemUtils::patchAddress((LPVOID)0x004F81AB, MemUtils::toBytes<LPBYTE>(pitcrewNormalsBuffer), sizeof(pitcrewNormalsBuffer));
+		MemUtils::patchValue(0x004F92E4, pitcrewNormalsBuffer);
+		MemUtils::patchValue(0x004F81AB, pitcrewNormalsBuffer);
 		pitcrewNormalsBuffer += 4;
-		MemUtils::patchAddress((LPVOID)0x004F92ED, MemUtils::toBytes<LPBYTE>(pitcrewNormalsBuffer), sizeof(pitcrewNormalsBuffer));
+		MemUtils::patchValue(0x004F92ED, pitcrewNormalsBuffer);
 
 		//Patch exe for larger D3D allocated memory space
-		MemUtils::patchAddress((LPVOID)0x004F2CA6, MemUtils::toBytes<int>(d3dBufferSize), sizeof(int));
+		MemUtils::patchValue(0x004F2CA6, d3dBufferSize);
 
 		//Patch exe to avoid recursion CTD in AnimSetData::meth_0x4f2130
 		//It should really be converted to a non-recursive function
 		//but for now just patching the jump to always taken
 		byte jmp = 0xEB;
-		MemUtils::patchAddress((LPVOID)0x004F21B6, MemUtils::toBytes<BYTE>(jmp), sizeof(BYTE));
+		MemUtils::patchValue(0x004F21B6, jmp);
 
 		return 0;
 	}
@@ -460,14 +460,14 @@ namespace Pitcrew
 			byte lowResMarshallIndex = 0x17; // 23
 
 			// First function
-			MemUtils::patchAddress((LPVOID)0x004F8A32, MemUtils::toBytes<BYTE>(lowResMarshallIndex), sizeof(BYTE));
-			MemUtils::patchAddress((LPVOID)0x004F89e4, MemUtils::toBytes<BYTE>(lowResMarshallIndex), sizeof(BYTE));
-			MemUtils::patchAddress((LPVOID)0x004F895C, MemUtils::toBytes<BYTE>(lowResMarshallIndex), sizeof(BYTE));
+			MemUtils::patchValue(0x004F8A32, lowResMarshallIndex);
+			MemUtils::patchValue(0x004F89e4, lowResMarshallIndex);
+			MemUtils::patchValue(0x004F895C, lowResMarshallIndex);
 
 			// Second function
-			MemUtils::patchAddress((LPVOID)0x004F790A, MemUtils::toBytes<BYTE>(lowResMarshallIndex), sizeof(BYTE));
-			MemUtils::patchAddress((LPVOID)0x004F78BC, MemUtils::toBytes<BYTE>(lowResMarshallIndex), sizeof(BYTE));
-			MemUtils::patchAddress((LPVOID)0x004F7869, MemUtils::toBytes<BYTE>(lowResMarshallIndex), sizeof(BYTE));
+			MemUtils::patchValue(0x004F790A, lowResMarshallIndex);
+			MemUtils::patchValue(0x004F78BC, lowResMarshallIndex);
+			MemUtils::patchValue(0x004F7869, lowResMarshallIndex);
 		}
 
 

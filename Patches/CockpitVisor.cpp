@@ -2,6 +2,8 @@
 #include "../Utils/Helpers.h"
 #include "../Utils/BGRA.h"
 #include "../Utils/CGP4Glass.h"
+#include "../Utils/GP4Mesh.h"
+#include "../Utils/GP4Cars.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include "../IniLib/IniLib.h"
 
@@ -27,11 +29,16 @@ namespace CockpitVisor
 
 	//Vars and Data Addresses
 	DWORD cockpitMesh = 0x00a4d5ec;
+	DWORD visorSpecMapTextureIndex = 0x00644274;	// VisorSpecMapTextureIndex
+	DWORD cameraForward = 0x00a53294;				// g_cameraForward x, y, z
+
+	//Structure offsets
+	const DWORD CAR_DRIVER_INDEX = 0x1c;			// CGP4Car driverIndex_0x1c
+	const DWORD CAR_FORWARD_X = 0x354;				// zAxis of the root part matrix (collisionPartsArray_0x164[0] d3dMatrix_0x1d0)
+	const DWORD CAR_FORWARD_Z = 0x35c;
+	const BYTE VISOR_SHADER = 0x11;					// CGP4VisorShader
 
 	//Function Addresses
-	DWORD GetObjectIndexByName = 0x00457200;
-	DWORD GetShader = 0x0045ee70;
-	DWORD ApplyShaderToObject = 0x00457260;
 	DWORD SetCockpitMirrorShaderParameters = 0x00485080;
 
 	//Cockpit Glass Object Variables
@@ -47,137 +54,75 @@ namespace CockpitVisor
 	//Storage variables
 	DWORD cGP4CarAddress = NULL;
 	DWORD zShaderParams = NULL;
-
-	DWORD colour = 0x00000000;
-	float transparencyMultiplier = 0.5;
+	BYTE* visorMesh = NULL;
 
 	int driverIndex = 0;
 
 	void SetCockpitVisorShaderParameters()
 	{
-		//Get cockpit mesh
-		byte* cockpitMeshStruct = GP4MemLib::MemUtils::addressToValue<byte*>(cockpitMesh);
+		BYTE* mesh = MemUtils::addressToValue<BYTE*>(cockpitMesh);
 
-		//Get number of cockpit objects
-		int* numCockpitObjects = (int*)(cockpitMeshStruct + 0x1b0);
-
-		if (visorObjectIndex > -1 && visorObjectIndex < *numCockpitObjects)
+		if (visorObjectIndex < 0 || visorObjectIndex >= MemUtils::field<int>(mesh, MESH_NUM_OBJECTS))
 		{
-			if (cGP4CarAddress != NULL && individualVisorColours)
-			{
-				driverIndex = GP4MemLib::MemUtils::addressToValue<int>(cGP4CarAddress + 0x1C);
-			}
-			else
-			{
-				driverIndex = 0;
-			}
+			return;
+		}
 
-			//Get array of mesh objects
-			byte* arrMeshObjects = cockpitMeshStruct + 0x1b4;
+		driverIndex = (cGP4CarAddress != NULL && individualVisorColours) ? MemUtils::addressToValue<int>(cGP4CarAddress + CAR_DRIVER_INDEX) : 0;
 
-			//Get pointer to visor object
-			DWORD* visorObject = (DWORD*)(*(DWORD*)arrMeshObjects + visorObjectIndex * 0x34);
+		// Out of range only if GP4's car is not one of the cars read at load: the first entry
+		if (driverIndex < 0 || driverIndex >= (int)visorGlassData.size())
+		{
+			driverIndex = 0;
+		}
 
-			//Get Index of visor object
-			int* visorObjectIndex = (int*)(&visorObject[3]);
+		// The visor's shader slot
+		BYTE* record = MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) + visorObjectIndex * MESH_OBJECT_SIZE;
+		BYTE* data = MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA);
+		CGP4MeshShaderData& shaderData = MemUtils::field<CGP4MeshShaderData*>(data, OBJECT_DATA_SHADER_DATA)[MemUtils::field<int>(record, MESH_OBJECT_INDEX)];
+		VisorShaderParams* params = reinterpret_cast<VisorShaderParams*>(shaderData.params);
+		const CGP4Glass& glass = visorGlassData[driverIndex];
 
-			//Get visor object data
-			DWORD** visorObjectData = (DWORD**)(visorObject[2]);
+		params->tintColour = glass.colour;
+		params->tintAlpha = glass.transparencyMultiplier;
+		params->overlayColour = 0xffffff;
+		params->overlayAlpha = glass.transparencyMultiplier;
+		params->overlayTexture = MemUtils::addressToValue<DWORD>(visorSpecMapTextureIndex);
+		params->overlayUShift = 0.0f;
 
-			//Get Array of Shader Data
-			CGP4MeshShaderData* arrayShaderData = (CGP4MeshShaderData*)visorObjectData[5];
+		// The overlay follows the car's heading against the camera's, as CGP4Car::SetupPartForDraw? does
+		if (cGP4CarAddress != NULL)
+		{
+			float carHeading = atan2f(MemUtils::addressToValue<float>(cGP4CarAddress + CAR_FORWARD_X), MemUtils::addressToValue<float>(cGP4CarAddress + CAR_FORWARD_Z));
+			float cameraHeading = atan2f(MemUtils::addressToValue<float>(cameraForward), MemUtils::addressToValue<float>(cameraForward + 8));
 
-			//Set Shader Parameters
-			//Colour
-			colour = visorGlassData[driverIndex].colour;
-			std::memcpy(&arrayShaderData[*visorObjectIndex].params[0], &colour, 4);
-
-			//Multiplier
-			transparencyMultiplier = visorGlassData[driverIndex].transparencyMultiplier;
-			std::memcpy(&arrayShaderData[*visorObjectIndex].params[1], &transparencyMultiplier, 4);
-
-			//Unknown
-			arrayShaderData[*visorObjectIndex].params[2] = 0xffffff;
-
-			//Multiplier
-			std::memcpy(&arrayShaderData[*visorObjectIndex].params[3], &transparencyMultiplier, 4);
-
-			//Unknown
-			arrayShaderData[*visorObjectIndex].params[4] = GP4MemLib::MemUtils::addressToValue<DWORD>(0x00644274);
-
-			//Unknown, possibly reflections
-			if (cGP4CarAddress != NULL)
-			{
-				float val1 = atan2f(GP4MemLib::MemUtils::addressToValue<float>(cGP4CarAddress + 0x354), GP4MemLib::MemUtils::addressToValue<float>(cGP4CarAddress + 0x35c));
-				float val2 = atan2f(GP4MemLib::MemUtils::addressToValue<float>(0x00a53294), GP4MemLib::MemUtils::addressToValue<float>(0x00a5329c));
-
-				float val = (val2 + 3.1415927f + val1 + 3.1415927f) * 0.5f * 0.03183099f;
-
-				std::memcpy(&arrayShaderData[*visorObjectIndex].params[5], &val, 4);
-			}
-			else
-			{
-				arrayShaderData[*visorObjectIndex].params[5] = 0;
-			}
-
+			params->overlayUShift = (cameraHeading + 3.1415927f + carHeading + 3.1415927f) * 0.5f * 0.03183099f;
 		}
 	}
 
-	__declspec(naked) void cockpitVisorFunc()
+	// Finds the visor object of the cockpit mesh and puts it on the visor shader
+	void applyVisorShader()
 	{
-		__asm {
-			//set mesh
-			mov ECX, dword ptr[EDI + ESI * 0x4 + 0x4]
+		visorObjectIndex = (int)GetObjectIndexByNameFunc(visorMesh, visorObjectName.c_str());
 
-			//set name of object to be visor
-			//push visorObjectName
-			lea EBP, visorObjectName
-			push EBP
-
-			//get index of visor object, it will be in EAX
-			call GetObjectIndexByName
-
-			//save index in EBP
-			mov EBP, EAX
-
-			//skip if object not found
-			cmp EBP, -1
-
-			//save index into variable
-			mov visorObjectIndex, EBP
-
-			jz noObjectFound
-
-			//if found
-			//set flag
-			push 0x1
-
-			//set object index
-			push EBP
-
-			//get the shader (it will be in EAX)
-			push 0x11
-
-			call GetShader
-
-			//set mesh (this)
-			mov ECX, dword ptr[EDI + ESI * 0x4 + 0x4]
-
-			//advance stack
-			add ESP, 0x4
-
-			//set shader
-			push EAX
-
-			//apply shader
-			call ApplyShaderToObject
+		if (visorObjectIndex == -1)
+		{
+			return;
 		}
+
+		ApplyShaderToObjectFunc(visorMesh, GetShaderFunc(VISOR_SHADER), visorObjectIndex, 1);
 
 		cGP4CarAddress = NULL;
 
 		SetCockpitVisorShaderParameters();
+	}
 
-	noObjectFound:
+	__declspec(naked) void cockpitVisorFunc()
+	{
+		//the cockpit mesh
+		__asm mov EAX, dword ptr[EDI + ESI * 0x4 + 0x4]
+		__asm mov visorMesh, EAX
+
+		applyVisorShader();
 
 		__asm call SetCockpitMirrorShaderParameters //original function call
 
@@ -207,22 +152,22 @@ namespace CockpitVisor
 
 		if (individualZCockpitVisorColours)
 		{
-			driverIndex = GP4MemLib::MemUtils::addressToValue<int>(cGP4CarAddress + 0x1C);
+			driverIndex = MemUtils::addressToValue<int>(cGP4CarAddress + CAR_DRIVER_INDEX);
 		}
 		else
 		{
 			driverIndex = 0;
 		}
 
-		//Set Shader Parameters
-		//Colour
-		colour = zGlassData[driverIndex].colour;
-		MemUtils::patchAddress((LPVOID)(zShaderParams), MemUtils::toBytes<DWORD>(colour), sizeof(DWORD), false);
+		// Out of range only if GP4's car is not one of the cars read at load: the first entry
+		if (driverIndex < 0 || driverIndex >= (int)zGlassData.size())
+		{
+			driverIndex = 0;
+		}
 
-		//MemUtils::patchAddress((LPVOID)(zShaderParams), (BYTE*)(&(zGlassData[driverIndex].colour)), 4);
-
-		//Multiplier
-		MemUtils::patchAddress((LPVOID)(zShaderParams + 4), MemUtils::toBytes<float>(zGlassData[driverIndex].transparencyMultiplier), sizeof(float), false);
+		//Set Shader Parameters: colour and multiplier
+		reinterpret_cast<VisorShaderParams*>(zShaderParams)->tintColour = zGlassData[driverIndex].colour;
+		reinterpret_cast<VisorShaderParams*>(zShaderParams)->tintAlpha = zGlassData[driverIndex].transparencyMultiplier;
 
 		RegUtils::restoreVolatileRegisters();
 
@@ -235,6 +180,7 @@ namespace CockpitVisor
 		CGP4Glass defaultGlass, glass;
 		string iniFileName = "VisorColours.ini";
 		IniFile iniVisorSettings;
+		int numCars = readNumCars();
 
 		// Cockpit Visor
 		try
@@ -268,6 +214,13 @@ namespace CockpitVisor
 
 			defaultGlass.LoadGlassSettings(iniSettings, "Cockpit Visor", "CockpitVisor");
 
+			if (individualVisorColours && numCars == 0)
+			{
+				individualVisorColours = false;
+
+				OutputGP4PPDebugString("Cockpit Visor: unexpected bytes at " + MemUtils::dwordToString(CAR_LOOP_COMPARE) + " (D3D_LoadCars car loop), individual colours disabled");
+			}
+
 			if (individualVisorColours)
 			{
 				try
@@ -280,7 +233,7 @@ namespace CockpitVisor
 				{
 					OutputGP4PPDebugString("Loaded Cockpit Visor INI: " + iniFileName);
 
-					for (int i = 1; i <= 22; i++)
+					for (int i = 1; i <= numCars; i++)
 					{
 						glass = defaultGlass;
 
@@ -296,9 +249,9 @@ namespace CockpitVisor
 					OutputGP4PPDebugString("Failed to open Cockpit Visor INI: " + iniFileName);
 				}
 			}
-			else
-			{
 
+			if (!individualVisorColours)
+			{
 				visorGlassData.push_back(defaultGlass);
 			}
 
@@ -318,6 +271,13 @@ namespace CockpitVisor
 
 		defaultGlass.LoadGlassSettings(iniSettings, "Z Cockpit Visor", "ZCockpitVisor");
 
+		if (individualZCockpitVisorColours && numCars == 0)
+		{
+			individualZCockpitVisorColours = false;
+
+			OutputGP4PPDebugString("Z Cockpit Visor: unexpected bytes at " + MemUtils::dwordToString(CAR_LOOP_COMPARE) + " (D3D_LoadCars car loop), individual colours disabled");
+		}
+
 		if (individualZCockpitVisorColours)
 		{
 			try
@@ -330,7 +290,7 @@ namespace CockpitVisor
 			{
 				OutputGP4PPDebugString("Loaded Cockpit Visor INI: " + iniFileName);
 
-				for (int i = 1; i <= 22; i++)
+				for (int i = 1; i <= numCars; i++)
 				{
 					glass = defaultGlass;
 
@@ -341,7 +301,7 @@ namespace CockpitVisor
 			}
 			else
 			{
-				individualVisorColours = false;
+				individualZCockpitVisorColours = false;
 
 				OutputGP4PPDebugString("Failed to open Cockpit Visor INI: " + iniFileName);
 			}

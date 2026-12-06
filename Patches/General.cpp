@@ -42,6 +42,7 @@ namespace General
 	//LcdWriteFuel: jnz to the fuel display when not in a race, falling through to the opponents' "--.-" checks
 	DWORD opponentsFuelLapsJump = 0x0051518e;
 	BYTE opponentsFuelLapsJumpBytes[] = { 0x0f, 0x85, 0xa9, 0x00, 0x00, 0x00 };
+	DWORD opponentsFuelLapsTarget = 0x0051523d;
 
 	//Tyre Tread Variables
 	D3DMATRIX *d3dMatrix_0xc0, *d3dMatrix_0xbc, *d3dMatrix_0xb8;
@@ -182,7 +183,7 @@ namespace General
 		{
 			//Patch exe to always return 1 when checking for optical drive
 			BYTE retVal = 0x01;
-			MemUtils::patchAddress((LPVOID)0x0053712B, MemUtils::toBytes<BYTE>(retVal), sizeof(BYTE));
+			MemUtils::patchValue(0x0053712B, retVal);
 		}
 
 		// Apply Fix 3D Wheels Tread Mapping Patch
@@ -207,11 +208,11 @@ namespace General
 		if (fixProjectedShadows)
 		{
 			//All three locations or none
-			bool bytesMatch = memcmp(MemUtils::addressToPtr<BYTE>(shadowMapCoverage), shadowMapCoverageOldBytes, sizeof(shadowMapCoverageOldBytes)) == 0;
+			bool bytesMatch = MemUtils::bytesMatch(shadowMapCoverage, shadowMapCoverageOldBytes);
 
 			for (DWORD operand : shadowDecalSizeOperands)
 			{
-				bytesMatch = bytesMatch && memcmp(MemUtils::addressToPtr<BYTE>(operand), shadowDecalSizeOldBytes, sizeof(shadowDecalSizeOldBytes)) == 0;
+				bytesMatch = bytesMatch && MemUtils::bytesMatch(operand, shadowDecalSizeOldBytes);
 			}
 
 			if (bytesMatch)
@@ -234,11 +235,10 @@ namespace General
 		// Apply Show Opponents Fuel Laps Patch
 		if (showOpponentsFuelLaps)
 		{
-			//Patch the jnz to a jmp to the same target, so every car shows its fuel laps in a race too
-			if (memcmp(MemUtils::addressToPtr<BYTE>(opponentsFuelLapsJump), opponentsFuelLapsJumpBytes, sizeof(opponentsFuelLapsJumpBytes)) == 0)
+			//Patch the jnz to a jmp to the same target (0x0051523d), so every car shows its fuel laps in a race too
+			if (MemUtils::bytesMatch(opponentsFuelLapsJump, opponentsFuelLapsJumpBytes))
 			{
-				BYTE fuelLapsPatch[] = { 0xe9, 0xaa, 0x00, 0x00, 0x00, 0x90 }; //jmp 0x0051523d - nop
-				GP4MemLib::MemUtils::patchAddress((LPVOID)opponentsFuelLapsJump, fuelLapsPatch, sizeof(fuelLapsPatch));
+				MemUtils::rerouteFunction(opponentsFuelLapsJump, opponentsFuelLapsTarget, 6, "LcdWriteFuel race branch");
 
 				opponentsFuelLapsPatched = true;
 			}

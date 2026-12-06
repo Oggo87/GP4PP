@@ -797,7 +797,7 @@ namespace Assets
 				}
 				catch (exception ex) {}
 
-				MemUtils::patchAddress((LPVOID)(individualMeshesAddress + assetIndex), MemUtils::toBytes(!individualMeshesEnabled[assetIndex]), sizeof(bool));
+				MemUtils::patchValue(individualMeshesAddress + assetIndex, !individualMeshesEnabled[assetIndex]);
 
 				OutputGP4PPDebugString("Individual " + assetNames[assetIndex] + ": " + (individualMeshesEnabled[assetIndex] ? "Enabled" : "Disabled"));
 			}
@@ -856,7 +856,7 @@ namespace Assets
 				OutputGP4PPDebugString(messageBuilder.str());
 
 				//Patch Number of LODs per Mesh
-				MemUtils::patchAddress((LPVOID)(lodsPerMeshAddress + assetIndex * sizeof(int)), MemUtils::toBytes(nLods), sizeof(int));
+				MemUtils::patchValue(lodsPerMeshAddress + assetIndex * sizeof(int), nLods);
 
 				//Patch LOD Table entries
 				DWORD tableEntryAddress = lodTableAddress + (assetIndex * sizeof(int) * lodEntries.size());

@@ -1,0 +1,182 @@
+#pragma once
+
+#include <windows.h>
+#include <string.h>
+#include <string>
+#include <vector>
+#include "D3DTypes.h"
+#include "../GP4MemLib/GP4MemLib.h"
+
+// CGP4Mesh layout, functions and object helpers, shared by the patches (names as in Ghidra)
+
+namespace GP4PP
+{
+	// CGP4Mesh
+	const DWORD MESH_DRAW = 0x10;					// vtable offset of Draw
+	const DWORD MESH_FILE_NAME = 0xa0;				// fileName_0xa0, char[128]
+	const DWORD MESH_NUM_OBJECTS = 0x1b0;			// numObjects_0x1b0
+	const DWORD MESH_OBJECTS = 0x1b4;				// arrMeshObjects_0x1b4, MESH_OBJECT_SIZE per object
+	const DWORD MESH_USE_PARENT_MATRIX = 0x1f8;		// useParentMatrix?_0x1f8, byte: every object uses the parent object's matrix (SetMatrix?, UpdateMatrices?, GetWorldBoundingSphere?)
+	const DWORD MESH_PARENT_OBJECT = 0x1fc;			// parentObjectIndex_0x1fc
+	const DWORD MESH_MATRICES_DIRTY = 0x294;		// matricesDirty_0x294, byte: set by SetMatrix?, UpdateMatrices? rebuilds the object matrices and clears it
+	const DWORD MAX_MESH_OBJECTS = 0x10000;			// sanity limit before walking a mesh's objects
+
+	// CGP4MeshObject
+	const DWORD MESH_OBJECT_SIZE = 0x34;
+	const DWORD MESH_OBJECT_DATA = 0x08;			// CGP4MeshObjectData*, shared by the mesh's objects
+	const DWORD MESH_OBJECT_INDEX = 0x0c;			// the object's index in the object data arrays
+
+	// CGP4MeshObjectData: one array per object property
+	const DWORD OBJECT_DATA_STATES = 0x00;			// arrObjectState_0x0, OBJECT_STATE_SIZE per object
+	const DWORD OBJECT_DATA_BOUNDS = 0x04;			// arrBounds_0x4, OBJECT_BOUNDS_SIZE per object
+	const DWORD OBJECT_DATA_TRANSFORMS = 0x08;		// arrTransform_0x8, OBJECT_TRANSFORM_SIZE per object
+	const DWORD OBJECT_DATA_SHADER_DATA = 0x14;		// arrShaderData_0x14, CGP4MeshShaderData per object
+	const DWORD OBJECT_DATA_INFO = 0x18;			// arrObjectInfo_0x18, OBJECT_INFO_SIZE per object
+
+	// CGP4MeshObjectState, starting with its CGP4MeshObjectFlag bits
+	const DWORD OBJECT_STATE_SIZE = 0x14;
+	const DWORD OBJECT_FLAG_SHARED_PARENT_MATRIX = 0x01;	// set on the parent object once every object points at its matrix
+	const DWORD OBJECT_FLAG_DRAWN = 0x08;
+
+	// CGP4MeshObjectBounds
+	const DWORD OBJECT_BOUNDS_SIZE = 0x3c;
+	const DWORD OBJECT_BOUNDS_RADIUS = 0x04;		// bounding sphere radius, object space
+	const DWORD OBJECT_BOUNDS_CENTRE = 0x08;		// centre_0x8, in the frame the object is drawn in (GetWorldBoundingSphere? transforms it by that matrix alone)
+	const DWORD OBJECT_BOUNDS_MIN = 0x14;			// bounding box, object space
+	const DWORD OBJECT_BOUNDS_MAX = 0x20;
+
+	// CGP4MeshObjectTransform
+	const DWORD OBJECT_TRANSFORM_SIZE = 0x94;
+	const DWORD OBJECT_TRANSFORM_MATRIX = 0x4c;
+	const DWORD OBJECT_TRANSFORM_PARENT = 0x8c;		// matrixPtr_0x8c, the matrix the object is drawn with
+
+	// CGP4MeshObjectInfo, starting with the object name
+	const DWORD OBJECT_INFO_SIZE = 0x88;
+	const DWORD OBJECT_INFO_MATRIX = 0x40;			// tMatrix_0x40, the object's transform from the mesh file, object to mesh space
+
+	// Per-object shader slot: the shader and its parameters
+	struct CGP4MeshShaderData {
+		DWORD* shader;
+		DWORD params[8];
+	};
+
+	// CGP4VisorShader's view of CGP4MeshShaderData params: a tint pass, then an overlay pass
+	struct VisorShaderParams {
+		DWORD tintColour;
+		float tintAlpha;
+		DWORD overlayColour;
+		float overlayAlpha;
+		DWORD overlayTexture;	// texture index as a float, copied as bits: 0xffffffff (NaN) = none
+		float overlayUShift;
+		float unused[2];
+	};
+
+	// Function Pointer Types
+	typedef DWORD(__thiscall* AllocateMeshType)(BYTE*, int, int);
+	typedef void(__thiscall* RemoveMeshType)(BYTE*, DWORD);
+	typedef bool(__thiscall* LoadGP4MeshFileType)(BYTE*, const char*, int);
+	typedef void(__thiscall* PrepareMeshType)(BYTE*, int, int);
+	typedef DWORD(__thiscall* GetObjectIndexByNameType)(BYTE*, const char*);
+	typedef void(__thiscall* SetObjectVisibleType)(BYTE*, int, int);
+	typedef void(__thiscall* ApplyShaderToObjectType)(BYTE*, BYTE*, int, int);
+	typedef BYTE* (__cdecl* GetShaderType)(int);
+	typedef void(__thiscall* MeshSetTransformType)(BYTE*, const D3DMATRIX*, int);
+	typedef void(__thiscall* MeshUpdateTransformsType)(BYTE*, int, char);
+	typedef void(__thiscall* MeshDrawType)(BYTE*, int, void*, char);
+	typedef BYTE* (__thiscall* GetObjectShaderType)(BYTE*, int);
+
+	// Function Pointers. Draw is called through the mesh's vtable, see drawMeshObject
+	const AllocateMeshType AllocateMeshFunc = (AllocateMeshType)0x00450cb0;
+	const RemoveMeshType RemoveMeshFunc = (RemoveMeshType)0x00450e90;
+	const LoadGP4MeshFileType LoadGP4MeshFileFunc = (LoadGP4MeshFileType)0x004569d0;
+	const PrepareMeshType PrepareMeshFunc = (PrepareMeshType)0x00457810;
+	const GetObjectIndexByNameType GetObjectIndexByNameFunc = (GetObjectIndexByNameType)0x00457200;
+	const SetObjectVisibleType SetObjectVisibleFunc = (SetObjectVisibleType)0x00457660;
+	const ApplyShaderToObjectType ApplyShaderToObjectFunc = (ApplyShaderToObjectType)0x00457260;
+	const GetShaderType GetShaderFunc = (GetShaderType)0x0045ee70;
+	const MeshSetTransformType MeshSetTransformFunc = (MeshSetTransformType)0x004578c0;
+	const MeshUpdateTransformsType MeshUpdateTransformsFunc = (MeshUpdateTransformsType)0x00457e70;
+	const GetObjectShaderType GetObjectShaderFunc = (GetObjectShaderType)0x00457510;
+
+	// Calls the mesh's own Draw, through its vtable
+	inline void drawMeshObject(BYTE* mesh, int objectIndex, void* matrix, char flag)
+	{
+		MeshDrawType draw = *reinterpret_cast<MeshDrawType*>(GP4MemLib::MemUtils::field<BYTE*>(mesh, 0) + MESH_DRAW);
+		draw(mesh, objectIndex, matrix, flag);
+	}
+
+	inline void hideAllObjects(BYTE* mesh)
+	{
+		if (mesh == NULL)
+		{
+			return;
+		}
+
+		DWORD numObjects = GP4MemLib::MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
+
+		if (numObjects > MAX_MESH_OBJECTS)
+		{
+			return;
+		}
+
+		for (int objectIndex = (int)numObjects - 1; objectIndex >= 0; objectIndex--)
+		{
+			SetObjectVisibleFunc(mesh, 0, objectIndex);
+		}
+	}
+
+	inline void showObject(BYTE* mesh, int objectIndex, bool visible)
+	{
+		if (objectIndex != -1)
+		{
+			SetObjectVisibleFunc(mesh, visible ? 1 : 0, objectIndex);
+		}
+	}
+
+	// Name of a mesh object as stored in its file, NULL when the object has no info
+	inline const char* meshObjectName(BYTE* mesh, int objectIndex)
+	{
+		BYTE* record = GP4MemLib::MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) + objectIndex * MESH_OBJECT_SIZE;
+		BYTE* data = GP4MemLib::MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA);
+
+		if (data == NULL || GP4MemLib::MemUtils::field<BYTE*>(data, OBJECT_DATA_INFO) == NULL)
+		{
+			return NULL;
+		}
+
+		return reinterpret_cast<const char*>(GP4MemLib::MemUtils::field<BYTE*>(data, OBJECT_DATA_INFO) + GP4MemLib::MemUtils::field<int>(record, MESH_OBJECT_INDEX) * OBJECT_INFO_SIZE);
+	}
+
+	inline bool objectDrawn(BYTE* mesh, int objectIndex)
+	{
+		BYTE* record = GP4MemLib::MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) + objectIndex * MESH_OBJECT_SIZE;
+		BYTE* data = GP4MemLib::MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA);
+
+		return data != NULL && (GP4MemLib::MemUtils::field<DWORD>(GP4MemLib::MemUtils::field<BYTE*>(data, OBJECT_DATA_STATES), GP4MemLib::MemUtils::field<int>(record, MESH_OBJECT_INDEX) * OBJECT_STATE_SIZE) & OBJECT_FLAG_DRAWN) != 0;
+	}
+
+	// baseName itself or one of its parts, baseName[0], baseName[1]...: without case, as GetObjectIndexByName compares
+	inline bool isObjectOrPart(const char* name, const std::string& baseName)
+	{
+		size_t length = baseName.size();
+
+		return name != NULL && _strnicmp(name, baseName.c_str(), length) == 0 && (name[length] == '\0' || name[length] == '[');
+	}
+
+	// Every object named baseName or one of its parts, in mesh order
+	inline std::vector<int> findObjectAndParts(BYTE* mesh, const std::string& baseName)
+	{
+		std::vector<int> objectIndices;
+		DWORD numObjects = GP4MemLib::MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
+
+		for (DWORD objectIndex = 0; GP4MemLib::MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) != NULL && numObjects <= MAX_MESH_OBJECTS && objectIndex < numObjects; objectIndex++)
+		{
+			if (isObjectOrPart(meshObjectName(mesh, (int)objectIndex), baseName))
+			{
+				objectIndices.push_back((int)objectIndex);
+			}
+		}
+
+		return objectIndices;
+	}
+}
