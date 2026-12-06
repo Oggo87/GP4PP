@@ -1,12 +1,22 @@
 # Version History
 
+* 2.3.2
+    * Added support for per-team, per-car and per-steering wheel LCD text positions on the cockpit steering wheel, from `.pos` files in GP4's `fonts` folder, global or per-car LCD text colours and sizes, custom LCD fonts with their size and weight, and an option to always show the LCD on steering wheels without an `LCD` object. The LCD is now drawn on each steering wheel's own `LCD` object, or on the dash's when the steering wheel has none, instead of where it is on the default steering wheel. See [Steering Wheels Settings](Steering-Wheels-Settings.md#CockpitLCD) for more details
+    * Added option to draw each car's cockpit dash on the car, with its 3D external steering wheel, placed from the steering wheel as in the cockpit view, with its own scale, per-car positions and its own displays and lights. See [Steering Wheels Settings](Steering-Wheels-Settings.md#UseCockpitDash) for more details
+    * Added option to show the LCD text on the viewed car's external steering wheel or dash, flat or 3D, with the pit menu usable from that camera. See [Steering Wheels Settings](Steering-Wheels-Settings.md#ShowLCD) for more details
+    * Added per-car positions for the gloves and wrists on the external steering wheels, flat or 3D. See [Steering Wheels Settings](Steering-Wheels-Settings.md#GlovesPosition) for more details
+    * The 3D external steering wheels now show the difficulty LED and the opposition spread
+    * Moved `UseCockpitMesh` and `CockpitMeshScale` from `[ExternalSteeringWheels]` to the new `[ExternalCockpits]` section, as `UseCockpitWheel` and `WheelScale`. The old names are still read when the new ones are not set. See [Steering Wheels Settings](Steering-Wheels-Settings.md#ExternalCockpits) for more details
+    * Replaced `StWheelAdvancedCarShader` in `[Settings]` with `AdvancedCarShader` in `[CockpitSteeringWheels]`: the advanced car shader is now applied to the unlit objects of the steering wheel only, keeping lights, displays and the LCD on GP4's cockpit shader. The old setting is ignored. See [Steering Wheels Settings](Steering-Wheels-Settings.md#AdvancedCarShader) for more details
+    * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
+
 * 2.3.1
-    * Added GP4 Tweaker compatibility for the 3D external steering wheels: when GP4 Tweaker's `SteerPos` tweak is enabled, they use its per-car steering wheel positions. See [Steering Wheels Settings](Steering-Wheels-Settings.md#UseCockpitMesh) for more details
+    * Added GP4 Tweaker compatibility for the 3D external steering wheels: when GP4 Tweaker's `SteerPos` tweak is enabled, they use its per-car steering wheel positions. See [Steering Wheels Settings](Steering-Wheels-Settings.md#UseCockpitWheel) for more details
 
 * 2.3
     * Added option to fix the projected shadows of cars significantly longer or larger than the original ones, which were cut off at the edge of the shadow map. See [General Settings](General-Settings.md#Fix-Projected-Shadows) for more details
     * Added support for per-team and per-car steering wheels, both the external steering wheel texture and the in-cockpit steering wheel mesh, as well as cockpit dashes. See [Steering Wheels Settings](Steering-Wheels-Settings.md) for more details. Concept and initial reverse engineering from the ZaZ GP4 Tools proof of concept by [Ronald 'ZaZ' Plukker](https://github.com/RonaldZaZ)
-    * Added option to draw the external steering wheels in 3D, using each car's cockpit steering wheel mesh. See [Steering Wheels Settings](Steering-Wheels-Settings.md#UseCockpitMesh) for more details. GP4's gloves and arms are kept on the 3D external steering wheels
+    * Added option to draw the external steering wheels in 3D, using each car's cockpit steering wheel mesh. See [Steering Wheels Settings](Steering-Wheels-Settings.md#UseCockpitWheel) for more details. GP4's gloves and arms are kept on the 3D external steering wheels
     * Added option to show the fuel laps of every car in a race, in the cockpit and on the 3D external steering wheels. See [General Settings](General-Settings.md#Show-Opponents-Fuel-Laps) for more details
 
 * 2.2.2
@@ -33,7 +43,7 @@
     * Merged HiResPitcrew.dll functionality into GP4PP.dll
     * Added support for per-team pitcrew meshes
     * Added patch to disable built-in CD check
-    * Added patch to enable advanced car shader for in-cockpit steering wheel mesh
+    * Added patch to enable advanced car shader for in-cockpit steering wheel mesh (superseded in 2.3.2)
 
 * 1.4
     * Added fix for reversed tyre tread bug when using 3D rims

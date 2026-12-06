@@ -154,5 +154,11 @@
     <CopyFileToFolders Include="Ini\VisorColours.ini">
       <Filter>Ini</Filter>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="Ini\LCD.ini">
+      <Filter>Ini</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Ini\ExternalCockpits.ini">
+      <Filter>Ini</Filter>
+    </CopyFileToFolders>
   </ItemGroup>
 </Project>
