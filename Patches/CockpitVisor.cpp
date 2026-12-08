@@ -38,8 +38,12 @@ namespace CockpitVisor
 	const DWORD CAR_FORWARD_Z = 0x35c;
 	const BYTE VISOR_SHADER = 0x11;					// CGP4VisorShader
 
+	//Original code at the hooks
+	BYTE cockpitVisorJumpBytes[] = { 0xe9, 0xa0, 0x0f, 0x00, 0x00 };	// after the second call: jmp 0x00488a0b
+	BYTE zCockpitVisorBytes[] = { 0xc7, 0x40, 0x04, 0x9a, 0x99, 0x99, 0x3e, 0xc7, 0x00, 0x80, 0x80, 0x80, 0x00 };	// mov [eax+4], 0.3 - mov [eax], 0x808080
+
 	//Function Addresses
-	DWORD SetCockpitMirrorShaderParameters = 0x00485080;
+	DWORD SetMirrorShaderParameters = 0x00485080;
 
 	//Cockpit Glass Object Variables
 	string visorObjectName = "Visor";
@@ -62,7 +66,7 @@ namespace CockpitVisor
 	{
 		BYTE* mesh = MemUtils::addressToValue<BYTE*>(cockpitMesh);
 
-		if (visorObjectIndex < 0 || visorObjectIndex >= MemUtils::field<int>(mesh, MESH_NUM_OBJECTS))
+		if (visorGlassData.empty() || visorObjectIndex < 0 || visorObjectIndex >= MemUtils::field<int>(mesh, MESH_NUM_OBJECTS))
 		{
 			return;
 		}
@@ -124,7 +128,7 @@ namespace CockpitVisor
 
 		applyVisorShader();
 
-		__asm call SetCockpitMirrorShaderParameters //original function call
+		__asm call SetMirrorShaderParameters //original function call
 
 		__asm jmp cockpitVisorJumpBackAddress //jump back into regular flow
 	}
@@ -137,7 +141,7 @@ namespace CockpitVisor
 
 		SetCockpitVisorShaderParameters();
 
-		__asm call SetCockpitMirrorShaderParameters //original function call
+		__asm call SetMirrorShaderParameters //original function call
 
 		__asm jmp cockpitVisorJumpBackAddress2 //jump back into regular flow
 	}
@@ -316,13 +320,37 @@ namespace CockpitVisor
 
 	void ApplyPatches()
 	{
-		//Re-route for cockpit visor
-		MemUtils::rerouteFunction(cockpitVisorStartAddress, PtrToUlong(cockpitVisorFunc), VAR_NAME(cockpitVisorFunc));
+		// The cockpit's Visor object: only when enabled, GP4 has no such object of its own
+		if (cockpitVisor)
+		{
+			bool visorCalls = MemUtils::isCallTo(cockpitVisorStartAddress, SetMirrorShaderParameters)
+				&& MemUtils::isCallTo(cockpitVisorStartAddress2, SetMirrorShaderParameters)
+				&& MemUtils::bytesMatch(cockpitVisorStartAddress2 + 5, cockpitVisorJumpBytes);
 
-		//Re-route for cockpit visor 2
-		MemUtils::rerouteFunction(cockpitVisorStartAddress2, PtrToUlong(cockpitVisorFunc2), VAR_NAME(cockpitVisorFunc2));
+			if (visorCalls)
+			{
+				//Re-route for cockpit visor, over the call
+				MemUtils::rerouteFunction(cockpitVisorStartAddress, PtrToUlong(cockpitVisorFunc), VAR_NAME(cockpitVisorFunc));
 
-		//Re-route for z-cockpit visor
-		MemUtils::rerouteFunction(zCockpitVisorStartAddress, PtrToUlong(zCockpitVisorFunc), VAR_NAME(zCockpitVisorFunc));
+				//Re-route for cockpit visor 2, over the call and the jmp
+				MemUtils::rerouteFunction(cockpitVisorStartAddress2, PtrToUlong(cockpitVisorFunc2), 10, VAR_NAME(cockpitVisorFunc2));
+			}
+
+			OutputGP4PPDebugString("Cockpit Visor patch : " + string(visorCalls ? "Applied" : "Not applied"));
+		}
+
+		// Z visor: nothing loaded without GP4PP.ini, GP4's own code then sets its 0x808080 and 0.3
+		if (!zGlassData.empty())
+		{
+			bool zVisorCode = MemUtils::bytesMatch(zCockpitVisorStartAddress, zCockpitVisorBytes);
+
+			if (zVisorCode)
+			{
+				//Re-route for z-cockpit visor, over both writes
+				MemUtils::rerouteFunction(zCockpitVisorStartAddress, PtrToUlong(zCockpitVisorFunc), sizeof(zCockpitVisorBytes), VAR_NAME(zCockpitVisorFunc));
+			}
+
+			OutputGP4PPDebugString("Z Cockpit Visor patch : " + string(zVisorCode ? "Applied" : "Not applied"));
+		}
 	}
 };

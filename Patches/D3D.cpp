@@ -14,14 +14,17 @@ namespace D3D
 	D3DFORMAT zBufferFormat = D3DFMT_D16;
 
 	// Target Addresses
-	DWORD setZBufferCall = 0x005050fc;
+	DWORD findDepthStencilFormatCall = 0x005050fc;	// BuildDeviceList: call FindDepthStencilFormat, per device type and display format
 
-	static unsigned int SetD3DBackBufferFormat(unsigned int adapterId, D3DDEVTYPE deviceType, D3DFORMAT displayFormat, D3DFORMAT* backBufferFormat)
+	//Function Addresses
+	DWORD FindDepthStencilFormat = 0x00504840;		// GP4's choice of depth buffer format, from the DX8 SDK sample framework
+
+	// Replaces BuildDeviceList's FindDepthStencilFormat call: always the forced format, including ones GP4 would skip
+	static BOOL __cdecl forceDepthStencilFormat(UINT adapterId, D3DDEVTYPE deviceType, D3DFORMAT targetFormat, D3DFORMAT* depthStencilFormat)
 	{
-		// Set back buffer format
-		*backBufferFormat = zBufferFormat;
+		*depthStencilFormat = zBufferFormat;
 
-		return 1; // Return 1 to indicate success
+		return TRUE;
 	}
 
 	void LoadSettings(IniFile iniSettings)
@@ -67,6 +70,16 @@ namespace D3D
 
 	void ApplyPatches()
 	{
-		MemUtils::injectFunctionCall(setZBufferCall, PtrToUlong(SetD3DBackBufferFormat), VAR_NAME(SetD3DBackBufferFormat));
+		if (forceZBufferFormat)
+		{
+			bool formatCall = MemUtils::isCallTo(findDepthStencilFormatCall, FindDepthStencilFormat);
+
+			if (formatCall)
+			{
+				MemUtils::injectFunctionCall(findDepthStencilFormatCall, PtrToUlong(forceDepthStencilFormat), VAR_NAME(forceDepthStencilFormat));
+			}
+
+			OutputGP4PPDebugString("Force Z-Buffer Format patch : " + string(formatCall ? "Applied" : "Not applied"));
+		}
 	}
 }

@@ -16,80 +16,114 @@ namespace Pitcrew
 	bool individualTextures = false;
 	bool individualMeshes = false;
 	int d3dBufferSize = 0x4000;
-};
 
-namespace {
+	// Vars and Data Addresses
+	DWORD BOOL_useRaceAnimFolder = 0x00aa1b54;	// race sessions: one anim slot per team (11), otherwise one per car (22)
+	DWORD g_crewSkinnedPositions = 0x00a9f560;	// D3DVECTOR[400]
+	DWORD g_crewSkinnedNormals = 0x00aa0828;	// D3DVECTOR[400]
+	const SIZE_T CREW_SKINNED_BUFFER_SIZE = 65536 * 3 * sizeof(float);
 
-	////////////////////////////////////////////
-	//Original vertex buffer at 0x00aa0828
-	//Original normals buffer at 0x00a9f560
-	//Original D3D size of 0x4000 at 0x004F2CA6,
-	////////////////////////////////////////////
-	int ApplyHiResMeshesPatch()
+	// AnimSetData fields
+	const DWORD ANIMSET_NUM_MDB_MODELS = 0x174;	// numMDBModels_0x174, models alternate hi-res / low-res
+	const DWORD ANIMSET_IS_HI_RES_SLOT = 0x204;	// isHiResSlotArray_0x204, bool per anim slot
+
+	// Hi-res meshes: immediates that hold GP4's skinned buffers (FirstRunAnimRender, SecondRunAnimRender)
+	struct BufferRef { DWORD address; DWORD original; };
+	const BufferRef crewPositionsRefs[] = { { 0x004f92a1, 0x00a9f560 }, { 0x004f8187, 0x00a9f560 }, { 0x004f92d8, 0x00a9f560 },
+		{ 0x004f92e4, 0x00a9f564 }, { 0x004f81ab, 0x00a9f564 }, { 0x004f92ed, 0x00a9f568 } };
+	const BufferRef crewNormalsRefs[] = { { 0x004f929a, 0x00aa0828 }, { 0x004f92f5, 0x00aa0828 },
+		{ 0x004f92fe, 0x00aa082c }, { 0x004f9307, 0x00aa0830 } };
+
+	DWORD crewDynamicVBSize = 0x004f2ca6;		// CreateCrewDynamicVB?: push 0x4000, CreateVertexBuffer's size
+	const DWORD CREW_DYNAMIC_VB_SIZE = 0x4000;
+	DWORD offsetBoneSubtreeChildren = 0x004f21b6;	// OffsetBoneSubtree?: jz, skip the children when there are none
+	const BYTE JZ_SHORT = 0x74;
+	const BYTE JMP_SHORT = 0xeb;
+
+	// Individual textures: jz on BOOL_useRaceAnimFolder, before the per-team texture index
+	DWORD firstRunTextureCheck = 0x004f8a40;
+	DWORD secondRunTextureCheck = 0x004f7918;
+	BYTE textureCheckBytes[] = { 0x74, 0x0b };
+	BYTE textureCheckPatch[] = { 0xeb, 0x00 };	// jmp to the next instruction
+
+	// Marshal and race director textures (9 bytes each, called, then NOPs)
+	DWORD firstRunMarshalTexture1 = 0x004f89ac;	// mov dl, [eax + 0x1f9c] - mov ecx, [ecx + 0x2c]
+	DWORD firstRunMarshalTexture2 = 0x004f89fa;
+	DWORD secondRunMarshalTexture = 0x004f78c6;	// mov eax, [ebp + 0x1e8] - mov ecx, [eax + 0x2c]
+	DWORD firstRunDirectorTexture = 0x004f896b;	// mov eax, [ebp + 0x1e8] - mov ecx, [eax + 0x30]
+	DWORD secondRunDirectorTexture = 0x004f7878;
+	BYTE marshalTextureEcxBytes[] = { 0x8a, 0x90, 0x9c, 0x1f, 0x00, 0x00, 0x8b, 0x49, 0x2c };
+	BYTE marshalTextureEaxBytes[] = { 0x8b, 0x85, 0xe8, 0x01, 0x00, 0x00, 0x8b, 0x48, 0x2c };
+	BYTE directorTextureEaxBytes[] = { 0x8b, 0x85, 0xe8, 0x01, 0x00, 0x00, 0x8b, 0x48, 0x30 };
+	const SIZE_T TEXTURE_HOOK_SIZE = 9;
+
+	// Individual meshes: GP4's crew mesh slot, 0 (hi-res) / 1 (low-res) for every team (19 bytes each)
+	DWORD firstRunMeshSlot = 0x004f8a89;		// ... mov [esp + 0x20], ecx
+	DWORD firstRunMeshSlotJumpBack = 0x004f8a9c;
+	DWORD secondRunMeshSlot = 0x004f7961;		// ... mov [esp + 0x28], eax
+	DWORD secondRunMeshSlotJumpBack = 0x004f7974;
+	BYTE firstRunMeshSlotBytes[] = { 0x8b, 0x85, 0x04, 0x02, 0x00, 0x00, 0x33, 0xc9, 0x80, 0x3c, 0x06, 0x00, 0x0f, 0x94, 0xc1, 0x89, 0x4c, 0x24, 0x20 };
+	BYTE secondRunMeshSlotBytes[] = { 0x8b, 0x95, 0x04, 0x02, 0x00, 0x00, 0x33, 0xc0, 0x80, 0x3c, 0x13, 0x00, 0x0f, 0x94, 0xc0, 0x89, 0x44, 0x24, 0x28 };
+	const SIZE_T MESH_SLOT_HOOK_SIZE = 19;
+
+	// Marshal mesh slot: GP4's 2 / 3 (hi / low), moved to 22 / 23, after the 11 teams' pairs
+	struct ImmediateRef { DWORD instruction; const BYTE* bytes; SIZE_T size; DWORD immediate; };
+	BYTE marshalSlotFirstRunBytes[] = { 0xc7, 0x44, 0x24, 0x24, 0x03, 0x00, 0x00, 0x00 };	// mov [esp + 0x24], 3
+	BYTE marshalSlotSecondRunBytes[] = { 0xc7, 0x44, 0x24, 0x2c, 0x03, 0x00, 0x00, 0x00 };	// mov [esp + 0x2c], 3
+	BYTE addEax3Bytes[] = { 0x83, 0xc0, 0x03 };
+	BYTE addEdx3Bytes[] = { 0x83, 0xc2, 0x03 };
+	const ImmediateRef marshalSlotRefs[] = {
+		{ 0x004f8958, marshalSlotFirstRunBytes, sizeof(marshalSlotFirstRunBytes), 4 },
+		{ 0x004f89e2, addEax3Bytes, sizeof(addEax3Bytes), 2 },
+		{ 0x004f8a30, addEax3Bytes, sizeof(addEax3Bytes), 2 },
+		{ 0x004f7865, marshalSlotSecondRunBytes, sizeof(marshalSlotSecondRunBytes), 4 },
+		{ 0x004f78ba, addEdx3Bytes, sizeof(addEdx3Bytes), 2 },
+		{ 0x004f7908, addEdx3Bytes, sizeof(addEdx3Bytes), 2 } };
+	const BYTE LOW_RES_MARSHAL_SLOT = 0x17;	// 23
+
+	static bool ApplyHiResMeshesPatch()
 	{
-		using namespace Pitcrew;
+		bool original = MemUtils::addressToValue<DWORD>(crewDynamicVBSize) == CREW_DYNAMIC_VB_SIZE
+			&& MemUtils::addressToValue<BYTE>(offsetBoneSubtreeChildren) == JZ_SHORT;
 
-		ostringstream messageBuilder;
+		for (const BufferRef& ref : crewPositionsRefs)
+			original = original && MemUtils::addressToValue<DWORD>(ref.address) == ref.original;
+		for (const BufferRef& ref : crewNormalsRefs)
+			original = original && MemUtils::addressToValue<DWORD>(ref.address) == ref.original;
 
-		LPBYTE pitcrewVertexBuffer = (LPBYTE)VirtualAlloc(NULL, 65536 * 4 * 3, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-		if (!pitcrewVertexBuffer) {
-			OutputGP4PPDebugString("Error allocating memory for new Vertex Buffer");
-			return 1;
+		if (!original)
+		{
+			OutputGP4PPDebugString("Hi-Res Pitcrews: unexpected bytes (skinned buffers / CreateCrewDynamicVB? / OffsetBoneSubtree?)");
+			return false;
 		}
 
-		messageBuilder.str(string());
-		messageBuilder << hex << showbase << PtrToUlong(pitcrewVertexBuffer)
-			<< ", " << PtrToUlong(pitcrewVertexBuffer + 4)
-			<< ", " << PtrToUlong(pitcrewVertexBuffer + 8);
+		LPBYTE positions = (LPBYTE)VirtualAlloc(NULL, CREW_SKINNED_BUFFER_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+		LPBYTE normals = (LPBYTE)VirtualAlloc(NULL, CREW_SKINNED_BUFFER_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 
-		OutputGP4PPDebugString("Address of new Vertex Buffer: " + messageBuilder.str());
-
-		//Patch exe for new vertex buffer
-		MemUtils::patchValue(0x004F929A, pitcrewVertexBuffer);
-		MemUtils::patchValue(0x004F92F5, pitcrewVertexBuffer);
-		pitcrewVertexBuffer += 4;
-		MemUtils::patchValue(0x004F92FE, pitcrewVertexBuffer);
-		pitcrewVertexBuffer += 4;
-		MemUtils::patchValue(0x004F9307, pitcrewVertexBuffer);
-
-		LPBYTE pitcrewNormalsBuffer = (LPBYTE)VirtualAlloc(NULL, 65536 * 4 * 3, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-		if (!pitcrewNormalsBuffer) {
-			OutputGP4PPDebugString("Error allocating memory for new Normals Buffer");
-			return 1;
+		if (!positions || !normals)
+		{
+			if (positions) VirtualFree(positions, 0, MEM_RELEASE);
+			if (normals) VirtualFree(normals, 0, MEM_RELEASE);
+			OutputGP4PPDebugString("Hi-Res Pitcrews: error allocating the skinned buffers");
+			return false;
 		}
 
-		messageBuilder.str(string());
-		messageBuilder << hex << showbase << PtrToUlong(pitcrewNormalsBuffer)
-			<< ", " << PtrToUlong(pitcrewNormalsBuffer + 4)
-			<< ", " << PtrToUlong(pitcrewNormalsBuffer + 8);
+		// Same offset into the new buffer as into GP4's (x / y / z)
+		for (const BufferRef& ref : crewPositionsRefs)
+			MemUtils::patchValue(ref.address, PtrToUlong(positions) + (ref.original - g_crewSkinnedPositions));
+		for (const BufferRef& ref : crewNormalsRefs)
+			MemUtils::patchValue(ref.address, PtrToUlong(normals) + (ref.original - g_crewSkinnedNormals));
 
-		OutputGP4PPDebugString("Address of new Normals Buffer: " + messageBuilder.str());
+		// Larger dynamic crew vertex buffer
+		MemUtils::patchValue(crewDynamicVBSize, d3dBufferSize);
 
-		//Patch exe for new normals buffer
-		MemUtils::patchValue(0x004F92A1, pitcrewNormalsBuffer);
-		MemUtils::patchValue(0x004F8187, pitcrewNormalsBuffer);
-		MemUtils::patchValue(0x004F92D8, pitcrewNormalsBuffer);
-		pitcrewNormalsBuffer += 4;
-		MemUtils::patchValue(0x004F92E4, pitcrewNormalsBuffer);
-		MemUtils::patchValue(0x004F81AB, pitcrewNormalsBuffer);
-		pitcrewNormalsBuffer += 4;
-		MemUtils::patchValue(0x004F92ED, pitcrewNormalsBuffer);
+		// Avoids the recursion CTD: the jump is always taken, children are not offset
+		MemUtils::patchValue(offsetBoneSubtreeChildren, JMP_SHORT);
 
-		//Patch exe for larger D3D allocated memory space
-		MemUtils::patchValue(0x004F2CA6, d3dBufferSize);
+		OutputGP4PPDebugString("Hi-Res Pitcrews: skinned positions at " + MemUtils::dwordToString(PtrToUlong(positions)) + ", normals at " + MemUtils::dwordToString(PtrToUlong(normals)));
 
-		//Patch exe to avoid recursion CTD in AnimSetData::meth_0x4f2130
-		//It should really be converted to a non-recursive function
-		//but for now just patching the jump to always taken
-		byte jmp = 0xEB;
-		MemUtils::patchValue(0x004F21B6, jmp);
-
-		return 0;
+		return true;
 	}
-};
-
-namespace Pitcrew
-{
 
 	void LoadSettings(IniFile iniSettings)
 	{
@@ -133,344 +167,164 @@ namespace Pitcrew
 		OutputGP4PPDebugString("Individual Pitcrews : " + string(individualMeshes ? "Enabled" : "Disabled"));
 	};
 
-	//Target Addresses
-	DWORD pitcrewStartAddress = 0x004F8A89;
-	DWORD pitcrewStartAddress2 = 0x004f7961;
-
-	DWORD pitcrewTextureStartAddress1 = 0x004f89fa;
-	DWORD pitcrewTextureStartAddress2 = 0x004f896b;
-	DWORD pitcrewTextureStartAddress3 = 0x004f89ac;
-	DWORD pitcrewTextureStartAddress4 = 0x004f78c6;
-	DWORD pitcrewTextureStartAddress5 = 0x004f7878;
-
-	//Jump Back Addresses
-	DWORD pitcrewJumpBackAddress = 0x004f8a9c;
-	DWORD pitcrewJumpBackAddress2 = 0x004f7974;
-
-	DWORD pitcrewTextureJumpBackAddress1 = 0x004f8a03;
-	DWORD pitcrewTextureJumpBackAddress2 = 0x004f8974;
-	DWORD pitcrewTextureJumpBackAddress3 = 0x004f89b5;
-	DWORD pitcrewTextureJumpBackAddress4 = 0x004f78cf;
-	DWORD pitcrewTextureJumpBackAddress5 = 0x004f7881;
-
-	//Vars and Data Addresses
-	DWORD useRaceAnimFolderAddress = 0x00aa1b54;
-
-	int mdbSlotIndex;
-	DWORD animSetDataAddress;
-	DWORD isHighResMeshAddress;
-	int* stackPtr;
-	bool useRaceAnimFolder;
-	bool isHighResMesh;
-
-	__declspec(naked) void pitcrewFunc1()
+	// Mesh slot for a crew anim slot; GP4's own (0 / 1) if the anim WAD doesn't have the model
+	static int __cdecl crewMeshSlot(BYTE* animSetData, int animSlot)
 	{
+		int lod = MemUtils::field<bool*>(animSetData, ANIMSET_IS_HI_RES_SLOT)[animSlot] ? 0 : 1;
 
-		//save source variables and address from registers
-		__asm {
-			mov stackPtr, ESP
+		// race: one anim slot per team; otherwise one per car (two per team)
+		int team = MemUtils::addressToValue<bool>(BOOL_useRaceAnimFolder) ? animSlot : animSlot / 2;
+		UINT slot = team * 2 + lod;
 
-			mov mdbSlotIndex, ESI		//mdb slot index = anim slot index
-
-			mov animSetDataAddress, EBP
-		}
-
-		//read necessary variables from memory
-		useRaceAnimFolder = MemUtils::addressToValue<bool>(useRaceAnimFolderAddress);
-
-		isHighResMeshAddress = MemUtils::addressToValue<DWORD>(animSetDataAddress + 0x204);
-
-		isHighResMesh = MemUtils::addressToPtr<bool>(isHighResMeshAddress)[mdbSlotIndex];
-
-		//adjust stack value for mdb slot index
-		stackPtr += 0x8;
-
-		//if not using race anim folder, there's one anim slot per car (two per team)
-		//divide index by 2 to get one mdb slot per team
-		if (!useRaceAnimFolder)
-		{
-			mdbSlotIndex /= 2;
-		}
-
-		//mdb slots are stored as pairs (even = hi-res, odd = low-res)
-		mdbSlotIndex *= 2;
-
-		if (!isHighResMesh)
-		{
-			mdbSlotIndex += 1;
-		}
-
-		//write back adjusted mdb slot index to stack
-		*stackPtr = mdbSlotIndex;
-
-		__asm jmp pitcrewJumpBackAddress //jump back into regular flow
+		return slot < MemUtils::field<UINT>(animSetData, ANIMSET_NUM_MDB_MODELS) ? slot : lod;
 	}
 
-	__declspec(naked) void pitcrewFunc2()
+	__declspec(naked) void firstRunMeshSlotHook()
 	{
-		//save source variables and address from registers
-		__asm {
-			mov stackPtr, ESP
-
-			mov mdbSlotIndex, EBX	//mdb slot index = anim slot index
-
-			mov animSetDataAddress, EBP
-		}
-
-		//read necessary variables from memory
-		useRaceAnimFolder = MemUtils::addressToValue<bool>(useRaceAnimFolderAddress);
-
-		isHighResMeshAddress = MemUtils::addressToValue<DWORD>(animSetDataAddress + 0x204);
-
-		isHighResMesh = MemUtils::addressToPtr<bool>(isHighResMeshAddress)[mdbSlotIndex];
-
-		//adjust stack value for anim slot index
-		stackPtr += 0xA;
-
-		//if not using race anim folder, there's one anim slot per car (two per team)
-		//divide index by 2 to get one mdb slot per team
-		if (!useRaceAnimFolder)
+		__asm
 		{
-			mdbSlotIndex /= 2;
+			push esi					// anim slot
+			push ebp					// AnimSetData
+			call crewMeshSlot
+			add esp, 8
+			mov dword ptr [esp + 0x20], eax
+
+			// GP4's registers after the replaced code (EDX is overwritten next)
+			mov eax, dword ptr [ebp + 0x204]
+			xor ecx, ecx
+			cmp byte ptr [esi + eax], 0
+			setz cl
+
+			jmp firstRunMeshSlotJumpBack
 		}
-
-		//mdb slots are stored as pairs (even = hi-res, odd = low-res)
-		mdbSlotIndex *= 2;
-
-		if (!isHighResMesh)
-		{
-			mdbSlotIndex += 1;
-		}
-
-		//write back adjusted mdb slot index to stack
-		*stackPtr = mdbSlotIndex;
-
-		__asm jmp pitcrewJumpBackAddress2 //jump back into regular flow
 	}
 
-	__declspec(naked) void pitcrewTextureFunc1()
+	__declspec(naked) void secondRunMeshSlotHook()
 	{
-		//Original instructions
-		__asm mov DL, byte ptr[EAX + 0x1f9c]
-
-			RegUtils::saveVolatileRegisters();
-
-		//Read necessary variables from memory
-		useRaceAnimFolder = MemUtils::addressToValue<bool>(useRaceAnimFolderAddress);
-
-		if (useRaceAnimFolder)
+		__asm
 		{
-			RegUtils::restoreVolatileRegisters();
+			push ebx					// anim slot
+			push ebp					// AnimSetData
+			call crewMeshSlot
+			add esp, 8
+			mov dword ptr [esp + 0x28], eax
 
-			//Original instruction
-			//Index 0xb (11) - Marshall
-			__asm mov ECX, dword ptr[ECX + 0x2c]
+			// GP4's registers after the replaced code (ECX is overwritten next)
+			mov edx, dword ptr [ebp + 0x204]
+			xor eax, eax
+			cmp byte ptr [ebx + edx], 0
+			setz al
+
+			jmp secondRunMeshSlotJumpBack
 		}
-		else
-		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Modified instruction
-			//Index 0x16 (22) - Marshall
-			__asm mov ECX, dword ptr[ECX + 0x58]
-		}
-
-		//Jump back into regular flow
-		__asm jmp pitcrewTextureJumpBackAddress1
 	}
 
-	__declspec(naked) void pitcrewTextureFunc2()
+	// FirstRunAnimRender 0x004f89ac / 0x004f89fa (EAX stays live; flags are reset by test dl, dl next)
+	__declspec(naked) void marshalTextureEcx()
 	{
-		//Original instructions
-		__asm mov EAX, dword ptr[EBP + 0x1e8]
-
-			RegUtils::saveVolatileRegisters();
-
-		//Read necessary variables from memory
-		useRaceAnimFolder = MemUtils::addressToValue<bool>(useRaceAnimFolderAddress);
-
-		if (useRaceAnimFolder)
+		__asm
 		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Original instruction
-			//Index 0xc (12) - Race Director
-			__asm mov ECX, dword ptr[EAX + 0x30]
+			mov dl, byte ptr [eax + 0x1f9c]		// original
+			push eax
+			mov eax, BOOL_useRaceAnimFolder
+			cmp byte ptr [eax], 0
+			pop eax
+			je nonRace
+			mov ecx, dword ptr [ecx + 0x2c]		// original: texture 11
+			ret
+		nonRace:
+			mov ecx, dword ptr [ecx + 0x58]		// texture 22, after the 22 cars'
+			ret
 		}
-		else
-		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Modified instruction
-			//Index 0x17 (23) - Race Director
-			__asm mov ECX, dword ptr[EAX + 0x5c]
-		}
-
-		//Jump back into regular flow
-		__asm jmp pitcrewTextureJumpBackAddress2
 	}
 
-	__declspec(naked) void pitcrewTextureFunc3()
+	// SecondRunAnimRender 0x004f78c6 (ECX is the result, free until then)
+	__declspec(naked) void marshalTextureEax()
 	{
-		//Original instructions
-		__asm mov DL, byte ptr[EAX + 0x1f9c]
-
-			RegUtils::saveVolatileRegisters();
-
-		//Read necessary variables from memory
-		useRaceAnimFolder = MemUtils::addressToValue<bool>(useRaceAnimFolderAddress);
-
-		if (useRaceAnimFolder)
+		__asm
 		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Original instruction
-			//Index 0xb (11) - Marshall
-			__asm mov ECX, dword ptr[ECX + 0x2c]
+			mov eax, dword ptr [ebp + 0x1e8]	// original: d3d8TexturesArray_0x1e8
+			mov ecx, BOOL_useRaceAnimFolder
+			cmp byte ptr [ecx], 0
+			je nonRace
+			mov ecx, dword ptr [eax + 0x2c]		// original: texture 11
+			ret
+		nonRace:
+			mov ecx, dword ptr [eax + 0x58]		// texture 22
+			ret
 		}
-		else
-		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Modified instruction
-			//Index 0x16 (22) - Marshall
-			__asm mov ECX, dword ptr[ECX + 0x58]
-		}
-
-		//Jump back into regular flow
-		__asm jmp pitcrewTextureJumpBackAddress3
 	}
 
-	__declspec(naked) void pitcrewTextureFunc4()
+	// FirstRunAnimRender 0x004f896b, SecondRunAnimRender 0x004f7878 (ECX is the result, free until then)
+	__declspec(naked) void directorTextureEax()
 	{
-		//Original instructions
-		__asm mov EAX, dword ptr[EBP + 0x1e8]
-
-			RegUtils::saveVolatileRegisters();
-
-		//Read necessary variables from memory
-		useRaceAnimFolder = MemUtils::addressToValue<bool>(useRaceAnimFolderAddress);
-
-		if (useRaceAnimFolder)
+		__asm
 		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Original instruction
-			//Index 0xb (11) - Marshall
-			__asm mov ECX, dword ptr[EAX + 0x2c]
+			mov eax, dword ptr [ebp + 0x1e8]	// original: d3d8TexturesArray_0x1e8
+			mov ecx, BOOL_useRaceAnimFolder
+			cmp byte ptr [ecx], 0
+			je nonRace
+			mov ecx, dword ptr [eax + 0x30]		// original: texture 12
+			ret
+		nonRace:
+			mov ecx, dword ptr [eax + 0x5c]		// texture 23
+			ret
 		}
-		else
-		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Modified instruction
-			//Index 0x16 (22) - Marshall
-			__asm mov ECX, dword ptr[EAX + 0x58]
-		}
-
-		//Jump back into regular flow
-		__asm jmp pitcrewTextureJumpBackAddress4
-	}
-
-	__declspec(naked) void pitcrewTextureFunc5()
-	{
-		//Original instructions
-		__asm mov EAX, dword ptr[EBP + 0x1e8]
-
-			RegUtils::saveVolatileRegisters();
-
-		//Read necessary variables from memory
-		useRaceAnimFolder = MemUtils::addressToValue<bool>(useRaceAnimFolderAddress);
-
-		if (useRaceAnimFolder)
-		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Original instruction
-			//Index 0xc (12) - Race Director
-			__asm mov ECX, dword ptr[EAX + 0x30]
-		}
-		else
-		{
-			RegUtils::restoreVolatileRegisters();
-
-			//Modified instruction
-			//Index 0x17 (23) - Race Director
-			__asm mov ECX, dword ptr[EAX + 0x5c]
-		}
-
-		//Jump back into regular flow
-		__asm jmp pitcrewTextureJumpBackAddress5
 	}
 
 	void ApplyPatches()
 	{
-
 		if (hiResMeshes)
 		{
-			ApplyHiResMeshesPatch();
+			OutputGP4PPDebugString("Hi-Res Pitcrews patch : " + string(ApplyHiResMeshesPatch() ? "Applied" : "Not applied"));
 		}
 
 		if (individualTextures)
 		{
-			DWORD targetAddress1 = 0x004f7918;
-			DWORD targetAddress2 = 0x004f8a40;
+			bool original = MemUtils::bytesMatch(firstRunTextureCheck, textureCheckBytes)
+				&& MemUtils::bytesMatch(secondRunTextureCheck, textureCheckBytes)
+				&& MemUtils::bytesMatch(firstRunMarshalTexture1, marshalTextureEcxBytes)
+				&& MemUtils::bytesMatch(firstRunMarshalTexture2, marshalTextureEcxBytes)
+				&& MemUtils::bytesMatch(secondRunMarshalTexture, marshalTextureEaxBytes)
+				&& MemUtils::bytesMatch(firstRunDirectorTexture, directorTextureEaxBytes)
+				&& MemUtils::bytesMatch(secondRunDirectorTexture, directorTextureEaxBytes);
 
-			//Patch exe to skip over to always using anim slot index as texture slot index
-			// 
-			//During race sessions, only 11 anim slots are used (one per team)
-			//During non-race sessions, 22 anim slots are used (one per car)
-			//This enables as many textures as slot indices, allowing individual textures for each engineer during non-race sessions
+			if (original)
+			{
+				// Always the anim slot index as texture index: one per car outside races
+				MemUtils::patchAddress((LPVOID)firstRunTextureCheck, textureCheckPatch, sizeof(textureCheckPatch));
+				MemUtils::patchAddress((LPVOID)secondRunTextureCheck, textureCheckPatch, sizeof(textureCheckPatch));
 
-			BYTE patch[] = { 0xeb, 0x00 }; //jmp to next instruction
-			MemUtils::patchAddress((LPVOID)targetAddress1, patch, sizeof(patch));
-			MemUtils::patchAddress((LPVOID)targetAddress2, patch, sizeof(patch));
+				// Marshal and race director: 11 / 12 in races, 22 / 23 otherwise
+				MemUtils::injectFunctionCall(firstRunMarshalTexture1, PtrToUlong(marshalTextureEcx), TEXTURE_HOOK_SIZE, VAR_NAME(marshalTextureEcx));
+				MemUtils::injectFunctionCall(firstRunMarshalTexture2, PtrToUlong(marshalTextureEcx), TEXTURE_HOOK_SIZE, VAR_NAME(marshalTextureEcx));
+				MemUtils::injectFunctionCall(secondRunMarshalTexture, PtrToUlong(marshalTextureEax), TEXTURE_HOOK_SIZE, VAR_NAME(marshalTextureEax));
+				MemUtils::injectFunctionCall(firstRunDirectorTexture, PtrToUlong(directorTextureEax), TEXTURE_HOOK_SIZE, VAR_NAME(directorTextureEax));
+				MemUtils::injectFunctionCall(secondRunDirectorTexture, PtrToUlong(directorTextureEax), TEXTURE_HOOK_SIZE, VAR_NAME(directorTextureEax));
+			}
 
-			//Patch exe to use correct indices for marshall and race director textures
-			// 
-			//Race session: 0xb (11) Marshall and 0xc (12) Race Director
-			//Non-race session: 0x16 (22) Marshall and 0x17 (23) Race Director
-
-			//Re-route for pitcrew texture function 1
-			MemUtils::rerouteFunction(pitcrewTextureStartAddress1, PtrToUlong(pitcrewTextureFunc1), VAR_NAME(pitcrewTextureFunc1));
-
-			//Re-route for pitcrew texture function 2
-			MemUtils::rerouteFunction(pitcrewTextureStartAddress2, PtrToUlong(pitcrewTextureFunc2), VAR_NAME(pitcrewTextureFunc2));
-
-			//Re-route for pitcrew texture function 3
-			MemUtils::rerouteFunction(pitcrewTextureStartAddress3, PtrToUlong(pitcrewTextureFunc3), VAR_NAME(pitcrewTextureFunc3));
-
-			//Re-route for pitcrew texture function 4
-			MemUtils::rerouteFunction(pitcrewTextureStartAddress4, PtrToUlong(pitcrewTextureFunc4), VAR_NAME(pitcrewTextureFunc4));
-
-			//Re-route for pitcrew texture function 5
-			MemUtils::rerouteFunction(pitcrewTextureStartAddress5, PtrToUlong(pitcrewTextureFunc5), VAR_NAME(pitcrewTextureFunc5));
+			OutputGP4PPDebugString("Individual Engineer Textures patch : " + string(original ? "Applied" : "Not applied"));
 		}
 
 		if (individualMeshes)
 		{
+			bool original = MemUtils::bytesMatch(firstRunMeshSlot, firstRunMeshSlotBytes)
+				&& MemUtils::bytesMatch(secondRunMeshSlot, secondRunMeshSlotBytes);
 
-			//Re-route for pitctrew function 1
-			MemUtils::rerouteFunction(pitcrewStartAddress, PtrToUlong(pitcrewFunc1), VAR_NAME(pitcrewFunc1));
+			for (const ImmediateRef& ref : marshalSlotRefs)
+				original = original && MemUtils::bytesMatch(ref.instruction, ref.bytes, ref.size);
 
-			//Re-route for pitcrew function 2
-			MemUtils::rerouteFunction(pitcrewJumpBackAddress2, PtrToUlong(pitcrewFunc2), VAR_NAME(pitcrewFunc2));
+			if (original)
+			{
+				MemUtils::rerouteFunction(firstRunMeshSlot, PtrToUlong(firstRunMeshSlotHook), MESH_SLOT_HOOK_SIZE, VAR_NAME(firstRunMeshSlotHook));
+				MemUtils::rerouteFunction(secondRunMeshSlot, PtrToUlong(secondRunMeshSlotHook), MESH_SLOT_HOOK_SIZE, VAR_NAME(secondRunMeshSlotHook));
 
-			// Adjust for marshalls meshes now using mesh slots 22 (hi-res) and 23 (low res)
-			byte lowResMarshallIndex = 0x17; // 23
+				// GP4 computes 2 / 3 as low-res - 1 / low-res: 3 -> 23
+				for (const ImmediateRef& ref : marshalSlotRefs)
+					MemUtils::patchValue(ref.instruction + ref.immediate, LOW_RES_MARSHAL_SLOT);
+			}
 
-			// First function
-			MemUtils::patchValue(0x004F8A32, lowResMarshallIndex);
-			MemUtils::patchValue(0x004F89e4, lowResMarshallIndex);
-			MemUtils::patchValue(0x004F895C, lowResMarshallIndex);
-
-			// Second function
-			MemUtils::patchValue(0x004F790A, lowResMarshallIndex);
-			MemUtils::patchValue(0x004F78BC, lowResMarshallIndex);
-			MemUtils::patchValue(0x004F7869, lowResMarshallIndex);
+			OutputGP4PPDebugString("Individual Pitcrews patch : " + string(original ? "Applied" : "Not applied"));
 		}
-
-
 	}
 };
-

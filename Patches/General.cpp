@@ -17,7 +17,13 @@ namespace General
 	bool fixProjectedShadows = false;
 
 	//Target Addresses
-	DWORD wheelShaderSetMatrixStartAddress = 0x00488661;
+	DWORD wheelShaderSetMatrixStartAddress = 0x00488661;	// SetupPartForDraw?, wheels without rotateViaTexture: lea ecx, [esp+0xdc]
+	BYTE wheelShaderSetMatrixBytes[] = { 0x8d, 0x8c, 0x24, 0xdc, 0x00, 0x00, 0x00 };
+	DWORD wheelShaderRotateCheck = 0x0046a2a8;				// CGP4WheelShader::Render: mov al, [esi + rotateViaTexture_0xb4]
+	BYTE wheelShaderRotateCheckBytes[] = { 0x8a, 0x86, 0xb4, 0x00, 0x00, 0x00 };
+	BYTE wheelShaderRotatePatch[] = { 0xb0, 0x01, 0x90, 0x90, 0x90, 0x90 };	// mov al, 1 - nop x4
+	DWORD cdCheckResult = 0x0053712a;						// FindLegacyCdDrive: mov eax, 0 (no CD found)
+	BYTE cdCheckResultBytes[] = { 0xb8, 0x00, 0x00, 0x00, 0x00 };
 
 	//Projected shadows: the shadow map covers +-3.45 around the car origin (RenderProjectedShadowMap) and its decal +-3.5
 	//(BuildCarShadowDecals), so the shadow of a longer car is cut off at the map edge. Fix: coverage 6.9 and the two projected
@@ -33,11 +39,16 @@ namespace General
 	DWORD wheelShaderSetMatrixJumpBackAddress = 0x00488668;
 
 	//Vars and Data Addresses
-	DWORD d3dMatrixAddr_0xb8 = 0x00a4ca50;
-	DWORD d3dMatrixAddr_0xbc = 0x00a4ca10;
-	DWORD d3dMatrixAddr_0xc0 = 0x00a4d5a0;
+	DWORD d3dMatrixAddr_0xb8 = 0x00a4ca50;	// g_wheelTexScrollMatrix
+	DWORD d3dMatrixAddr_0xbc = 0x00a4ca10;	// g_wheelTexRotateBackMatrix
+	DWORD d3dMatrixAddr_0xc0 = 0x00a4d5a0;	// g_wheelTexRotateMatrix
 
-	DWORD ptrCockpitWheels = 0x00a4d684;
+	DWORD ptrCockpitWheels = 0x00a4d684;	// ptr_CockpitWheels
+
+	//Structure offsets
+	const DWORD WHEEL_SHADER_MATRIX_B8 = 0xb8;	// CGP4WheelShader d3dMatrix?_0xb8 .. _0xc0
+	const DWORD WHEEL_SHADER_MATRIX_BC = 0xbc;
+	const DWORD WHEEL_SHADER_MATRIX_C0 = 0xc0;
 
 	//LcdWriteFuel: jnz to the fuel display when not in a race, falling through to the opponents' "--.-" checks
 	DWORD opponentsFuelLapsJump = 0x0051518e;
@@ -49,6 +60,7 @@ namespace General
 
 	DWORD ptrMeshContainer = 0x0;
 	int collisionMeshIndex = 0;
+	BYTE* wheelShader = NULL;
 
 	void initD3DMatrixVariables()
 	{
@@ -58,7 +70,7 @@ namespace General
 
 	void setD3DMatrix()
 	{
-		bool isCockpitMesh = (ptrMeshContainer == GP4MemLib::MemUtils::addressToValue<DWORD>(ptrCockpitWheels));
+		bool isCockpitMesh = (ptrMeshContainer == MemUtils::addressToValue<DWORD>(ptrCockpitWheels));
 
 		//invert the Y axis for the tyre tread texture on the left wheels
 		if (((fix3DWheelsTreadMapping && !isCockpitMesh) || (fix3DWheelsCockpitView && isCockpitMesh))
@@ -75,35 +87,33 @@ namespace General
 		}
 	}
 
-	__declspec(naked) void wheelShaderSetMatrixFunc()
+	// The three texture matrices of the wheel shader: identity, then mirrored / rotated per setD3DMatrix
+	void setWheelShaderMatrices()
 	{
-		//EBP - CGP4Car
-		//EDI - collision mesh index
-		//EBX - CGP4WheelShader *
-		//ESP + 0x1ec - collision mesh index
-
-		//save mesh container pointer
-		__asm mov EDI, dword ptr[ESP + 0x1e0]
-			__asm mov ptrMeshContainer, EDI
-
-		//save collision mesh index
-		__asm mov EDI, dword ptr[ESP + 0x1ec]
-			__asm mov collisionMeshIndex, EDI
-
-		//set matrices
 		initD3DMatrixVariables();
 
 		setD3DMatrix();
 
-		//set the matrices in the shader
-		__asm {
-			mov ECX, d3dMatrix_0xb8
-			mov dword ptr[EBX + 0xb8], ECX
-			mov ECX, d3dMatrix_0xbc
-			mov dword ptr[EBX + 0xbc], ECX
-			mov ECX, d3dMatrix_0xc0
-			mov dword ptr[EBX + 0xc0], ECX
-		}
+		MemUtils::field<D3DMATRIX*>(wheelShader, WHEEL_SHADER_MATRIX_B8) = d3dMatrix_0xb8;
+		MemUtils::field<D3DMATRIX*>(wheelShader, WHEEL_SHADER_MATRIX_BC) = d3dMatrix_0xbc;
+		MemUtils::field<D3DMATRIX*>(wheelShader, WHEEL_SHADER_MATRIX_C0) = d3dMatrix_0xc0;
+	}
+
+	__declspec(naked) void wheelShaderSetMatrixFunc()
+	{
+		//EAX is pushed by GP4 right after the hook (SetupPartForDraw?'s last parameter): EAX, ECX, EDX saved, EDI untouched
+		RegUtils::saveVolatileRegisters();
+
+		//SetupPartForDraw? parameters: mesh container, collision part index; EBX - CGP4WheelShader *
+		__asm mov EAX, dword ptr[ESP + 0x1e0]
+		__asm mov ptrMeshContainer, EAX
+		__asm mov EAX, dword ptr[ESP + 0x1ec]
+		__asm mov collisionMeshIndex, EAX
+		__asm mov wheelShader, EBX
+
+		setWheelShaderMatrices();
+
+		RegUtils::restoreVolatileRegisters();
 
 		__asm lea ECX, [ESP + 0xdc] //original instruction
 
@@ -181,27 +191,39 @@ namespace General
 		// Apply Disable CD Check Patch
 		if (disableCDCheck)
 		{
-			//Patch exe to always return 1 when checking for optical drive
-			BYTE retVal = 0x01;
-			MemUtils::patchValue(0x0053712B, retVal);
+			bool cdCheckCode = MemUtils::bytesMatch(cdCheckResult, cdCheckResultBytes);
+
+			//Patch exe to always return 1 (CD found) when checking for optical drive
+			if (cdCheckCode)
+			{
+				BYTE cdFound = 0x01;
+				MemUtils::patchValue(cdCheckResult + 1, cdFound);
+			}
+
+			OutputGP4PPDebugString("Disable CD Check patch : " + string(cdCheckCode ? "Applied" : "Not applied"));
 		}
 
 		// Apply Fix 3D Wheels Tread Mapping Patch
 		if (fix3DWheelsTreadMapping || fix3DWheelsCockpitView)
 		{
-			//Re-route for wheel tread texture set matrix
-			MemUtils::rerouteFunction(wheelShaderSetMatrixStartAddress, PtrToUlong(wheelShaderSetMatrixFunc), VAR_NAME(wheelShaderSetMatrixFunc));
+			bool wheelCode = MemUtils::bytesMatch(wheelShaderSetMatrixStartAddress, wheelShaderSetMatrixBytes)
+				&& MemUtils::bytesMatch(wheelShaderRotateCheck, wheelShaderRotateCheckBytes);
 
-			//Assign matrix pointers to addresses in GP4 memory
-			d3dMatrix_0xb8 = GP4MemLib::MemUtils::addressToPtr<D3DMATRIX>(d3dMatrixAddr_0xb8);
-			d3dMatrix_0xbc = GP4MemLib::MemUtils::addressToPtr<D3DMATRIX>(d3dMatrixAddr_0xbc);
-			d3dMatrix_0xc0 = GP4MemLib::MemUtils::addressToPtr<D3DMATRIX>(d3dMatrixAddr_0xc0);
+			if (wheelCode)
+			{
+				//Assign matrix pointers to addresses in GP4 memory
+				d3dMatrix_0xb8 = MemUtils::addressToPtr<D3DMATRIX>(d3dMatrixAddr_0xb8);
+				d3dMatrix_0xbc = MemUtils::addressToPtr<D3DMATRIX>(d3dMatrixAddr_0xbc);
+				d3dMatrix_0xc0 = MemUtils::addressToPtr<D3DMATRIX>(d3dMatrixAddr_0xc0);
 
-			//Patch CGP4WheelShader
-			//Skip the check for "Rotate wheels via textures" (CGP4WheelShader + 0xb4) by setting the comparison result always to TRUE (AL = 1)
-			DWORD shaderPatchAddress = 0x0046a2a8;
-			BYTE shaderPatch[] = { 0xb0, 0x01, 0x90, 0x90, 0x90, 0x90 }; //mov al, 1 - nop - nop - nop - nop - nop
-			GP4MemLib::MemUtils::patchAddress((LPVOID)shaderPatchAddress, shaderPatch, sizeof(shaderPatch));
+				//Re-route for wheel tread texture set matrix, over the lea
+				MemUtils::rerouteFunction(wheelShaderSetMatrixStartAddress, PtrToUlong(wheelShaderSetMatrixFunc), sizeof(wheelShaderSetMatrixBytes), VAR_NAME(wheelShaderSetMatrixFunc));
+
+				//Patch CGP4WheelShader::Render: skip the "Rotate wheels via textures" check (rotateViaTexture_0xb4), AL = 1 always
+				MemUtils::patchAddress((LPVOID)wheelShaderRotateCheck, wheelShaderRotatePatch, sizeof(wheelShaderRotatePatch));
+			}
+
+			OutputGP4PPDebugString("Fix 3D Wheels patch : " + string(wheelCode ? "Applied" : "Not applied"));
 		}
 
 		// Apply Fix Projected Shadows Patch
@@ -219,10 +241,10 @@ namespace General
 			{
 				for (DWORD operand : shadowDecalSizeOperands)
 				{
-					GP4MemLib::MemUtils::patchAddress((LPVOID)operand, shadowDecalSizeNewBytes, sizeof(shadowDecalSizeNewBytes));
+					MemUtils::patchAddress((LPVOID)operand, shadowDecalSizeNewBytes, sizeof(shadowDecalSizeNewBytes));
 				}
 
-				GP4MemLib::MemUtils::patchAddress((LPVOID)shadowMapCoverage, shadowMapCoverageNewBytes, sizeof(shadowMapCoverageNewBytes));
+				MemUtils::patchAddress((LPVOID)shadowMapCoverage, shadowMapCoverageNewBytes, sizeof(shadowMapCoverageNewBytes));
 
 				OutputGP4PPDebugString("Fix Projected Shadows patch : Applied");
 			}

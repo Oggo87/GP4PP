@@ -1,4 +1,5 @@
 #include "HelmetVisor.h"
+#include "../Utils/Helpers.h"
 #include "../Utils/CGP4Glass.h"
 #include "../IniLib/IniLib.h"
 #include "../GP4MemLib/GP4MemLib.h"
@@ -31,8 +32,6 @@ namespace HelmetVisor
 
 		defaultGlass.colour = { 0, 0, 0, 0 };
 		defaultGlass.transparencyMultiplier = 0.5;
-
-		glass = defaultGlass;
 
 		try
 		{
@@ -80,6 +79,13 @@ namespace HelmetVisor
 
 	void ApplyPatches()
 	{
+		// Nothing loaded without GP4PP.ini: GP4's own VisorColours stay
+		if (helmetVisorGlassData.size() < NUM_VISOR_COLOURS)
+		{
+			OutputGP4PPDebugString("Helmet Visor patch : Not applied (no settings), GP4's own visor colours");
+			return;
+		}
+
 		// Only while GP4 reads the table from there: a tool that moves or resizes it changes this code
 		if (!MemUtils::bytesMatch(visorColoursRead, visorColoursReadBytes))
 		{
@@ -93,5 +99,7 @@ namespace HelmetVisor
 			MemUtils::patchValue(helmetColoursBaseAddress + i * VISOR_COLOUR_SIZE, (DWORD)helmetVisorGlassData[i].colour);
 			MemUtils::patchValue(helmetColoursBaseAddress + 0x4 + i * VISOR_COLOUR_SIZE, helmetVisorGlassData[i].transparencyMultiplier);
 		}
+
+		OutputGP4PPDebugString("Helmet Visor patch : Applied");
 	}
 }

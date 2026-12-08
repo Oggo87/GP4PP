@@ -2,8 +2,9 @@
 #include "../Utils/Helpers.h"
 #include "../Utils/CarDynamicData.h"
 #include "../Utils/PitLimiter.h"
+#include "../Utils/GP4Cars.h"
 #include "../GP4MemLib/GP4MemLib.h"
-#include<array>
+#include<vector>
 
 using namespace GP4MemLib;
 using namespace GP4PP;
@@ -18,7 +19,7 @@ namespace RearLight
 	bool chargeERSLight = false;
 
 	short brakeThreshold = 5; //%
-	bool pitLimiterLight = true;
+	bool pitLimiterLight = false;
 
 	//Target Addresses
 	DWORD rearLightFunctionAddress = 0x005108f4;
@@ -27,21 +28,20 @@ namespace RearLight
 	DWORD rearLightFunctionJumpBackAddress = 0x005108f9;
 
 	//Function Addresses
-	DWORD isTrackWetFunc = 0x00510778;
+	DWORD IsRearLightOn = 0x00510778;	// isRearLightOn?(ESI = CarDynamicData, EAX = car index): GP4's own light, on when the track is wet
 
 	//Parameters
 	unsigned short maxBrakeValue = 0x4000;
 	unsigned short minBrakeValue = 0x333;
+	const int32_t ONE_FOOT_PER_SECOND = 0x400000;	// CarDynamicData speed units
 
 	//Data Variables
-	unsigned int trackWet = 0;
+	unsigned int gp4RearLightOn = 0;
 	unsigned int rearLightOn = 0;
 
 	unsigned int carIndex = 0;
 
 	DWORD carDynDataAddress = 0;
-
-	CarDynamicData *carDynData;
 
 	/*
 	F1 rear lights flash at different rates (Hz) to signal conditions:
@@ -62,35 +62,47 @@ namespace RearLight
 	//static Random Number Generator for random time offsets
 	std::mt19937 Blinker::rng(static_cast<unsigned>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
-	array<RearLight, 22> rearLights;
+	vector<RearLight> rearLights;		// one per car, sized with GP4's car count
 
-	int calcRearLightState()
+	// GP4's own rear light: on when the track is wet. Hooked only for something it does not do
+	bool differsFromGP4()
 	{
-		carDynData = MemUtils::addressToPtr<CarDynamicData>(carDynDataAddress);
+		return !wetWeatherLight || RearLight::wetWeatherBlinking || brakeLight || pitLimiterLight || chargeERSLight;
+	}
+
+	int calcRearLightState(unsigned int car, CarDynamicData* carDynData, bool wet)
+	{
+		// Only if GP4's car is not one of the cars read at load: GP4's own light
+		if (car >= rearLights.size())
+		{
+			return wet ? 1 : 0;
+		}
+
+		RearLight& light = rearLights[car];
 
 		if (brakeLight && (carDynData->brake > minBrakeValue))
 		{
-			rearLights[carIndex].setState(BRAKE);
+			light.setState(BRAKE);
 		}
-		else if(pitLimiterLight && PitLimiter::updateSatus(carDynData))
+		else if (pitLimiterLight && PitLimiter::updateSatus(carDynData))
 		{
-			rearLights[carIndex].setState(PIT_LIMITER);
+			light.setState(PIT_LIMITER);
 		}
 		// charging when speed > 1ft/s (~1km/h) and either throttle not pressed or brake pressed
-		else if (chargeERSLight && (carDynData->speed > 0x400000) && ((carDynData->throttle == 0) || (carDynData->brake > 0))) 
+		else if (chargeERSLight && (carDynData->speed > ONE_FOOT_PER_SECOND) && ((carDynData->throttle == 0) || (carDynData->brake > 0)))
 		{
-			rearLights[carIndex].setState(CHARGE_ERS);
+			light.setState(CHARGE_ERS);
 		}
-		else if (wetWeatherLight && trackWet)
+		else if (wetWeatherLight && wet)
 		{
-			rearLights[carIndex].setState(WET);
+			light.setState(WET);
 		}
 		else
 		{
-			rearLights[carIndex].setState(OFF);
+			light.setState(OFF);
 		}
 
-		return rearLights[carIndex].update();
+		return light.update();
 	}
 
 	__declspec(naked) void rearLightFunction()
@@ -98,14 +110,13 @@ namespace RearLight
 		RegUtils::saveVolatileRegisters();
 
 		__asm mov carIndex, EAX
-
 		__asm mov carDynDataAddress, ESI
 
-		__asm call isTrackWetFunc
+		//GP4's own light, on when the track is wet, same inputs
+		__asm call IsRearLightOn
+		__asm mov gp4RearLightOn, EAX
 
-		__asm mov trackWet, EAX
-
-		rearLightOn = calcRearLightState();
+		rearLightOn = calcRearLightState(carIndex, MemUtils::addressToPtr<CarDynamicData>(carDynDataAddress), gp4RearLightOn != 0);
 
 		RegUtils::restoreVolatileRegisters();
 
@@ -257,6 +268,21 @@ namespace RearLight
 
 	void ApplyPatches()
 	{
-		MemUtils::rerouteFunction(rearLightFunctionAddress, PtrToUlong(rearLightFunction), VAR_NAME(rearLightFunction));
+		if (!differsFromGP4())
+		{
+			return;
+		}
+
+		int numCars = readNumCars();
+		bool rearLightCall = numCars > 0 && MemUtils::isCallTo(rearLightFunctionAddress, IsRearLightOn);
+
+		if (rearLightCall)
+		{
+			rearLights.resize(numCars);
+
+			MemUtils::rerouteFunction(rearLightFunctionAddress, PtrToUlong(rearLightFunction), VAR_NAME(rearLightFunction));
+		}
+
+		OutputGP4PPDebugString("Rear Light patch : " + string(rearLightCall ? "Applied" : "Not applied"));
 	}
 }
