@@ -9,6 +9,9 @@ namespace GP4PP
 	const DWORD CAR_LOOP_COMPARE = 0x0048d80f;
 	const BYTE CAR_LOOP_COMPARE_BYTES[] = { 0x83, 0xfb };
 
+	// CGP4Cockpit*
+	const DWORD ptr_CGP4Cockpit = 0x00a4fcc8;
+
 	// GP4's number of cars, read from its code: 0 when the code is not as expected, never a default
 	inline int readNumCars()
 	{

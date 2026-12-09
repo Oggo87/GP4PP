@@ -84,6 +84,7 @@ namespace GP4PP
 	typedef void(__thiscall* MeshUpdateTransformsType)(BYTE*, int, char);
 	typedef void(__thiscall* MeshDrawType)(BYTE*, int, void*, char);
 	typedef BYTE* (__thiscall* GetObjectShaderType)(BYTE*, int);
+	typedef void(__thiscall* SetTextureSlotType)(BYTE*, int, int, bool);
 
 	// Function Pointers. Draw is called through the mesh's vtable, see drawMeshObject
 	const AllocateMeshType AllocateMeshFunc = (AllocateMeshType)0x00450cb0;
@@ -97,6 +98,7 @@ namespace GP4PP
 	const MeshSetTransformType MeshSetTransformFunc = (MeshSetTransformType)0x004578c0;
 	const MeshUpdateTransformsType MeshUpdateTransformsFunc = (MeshUpdateTransformsType)0x00457e70;
 	const GetObjectShaderType GetObjectShaderFunc = (GetObjectShaderType)0x00457510;
+	const SetTextureSlotType SetTextureSlotFunc = (SetTextureSlotType)0x00459290;	// CGP4Mesh::SetTextureSlot?(slot, textureIndex, releaseOld)
 
 	// Calls the mesh's own Draw, through its vtable
 	inline void drawMeshObject(BYTE* mesh, int objectIndex, void* matrix, char flag)

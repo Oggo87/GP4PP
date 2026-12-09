@@ -203,6 +203,7 @@
     <ClInclude Include="Utils\CGP4Glass.h" />
     <ClInclude Include="Utils\D3DTypes.h" />
     <ClInclude Include="Utils\GP4Cars.h" />
+    <ClInclude Include="Utils\GP4Files.h" />
     <ClInclude Include="Utils\GP4Mesh.h" />
     <ClInclude Include="Utils\Helpers.h" />
     <ClInclude Include="Utils\PitLimiter.h" />

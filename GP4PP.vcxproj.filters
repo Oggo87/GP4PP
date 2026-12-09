@@ -119,6 +119,9 @@
     <ClInclude Include="Utils\GP4Cars.h">
       <Filter>Utils</Filter>
     </ClInclude>
+    <ClInclude Include="Utils\GP4Files.h">
+      <Filter>Utils</Filter>
+    </ClInclude>
     <ClInclude Include="Utils\GP4Mesh.h">
       <Filter>Utils</Filter>
     </ClInclude>

@@ -6,6 +6,7 @@
 #include "../Utils/BGRA.h"
 #include "../Utils/GP4Mesh.h"
 #include "../Utils/GP4Cars.h"
+#include "../Utils/GP4Files.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include "../IniLib/IniLib.h"
 #include <algorithm>
@@ -191,7 +192,6 @@ namespace SteeringWheels
 	DWORD quickLapsCarTeams = 0x007c2b24;		// byte per car slot, team chosen in quick laps
 	DWORD currentView = 0x00645950;				// 1-based
 	DWORD viewCameraCar = 0x00a5110c;			// car index per view, indexed by currentView - 1
-	DWORD carsFolder = 0x00644ee4;				// "CARS\"
 	DWORD stWheelTextureBasePath = 0x00644ef8;	// ".\cars\"
 	DWORD stWheelTextureIndex = 0x00644bbc;
 	DWORD stWheelVertexBuffer = 0x00a4d698;
@@ -199,7 +199,6 @@ namespace SteeringWheels
 	DWORD cockpitWheelShaderPush = 0x0046faf2;	// push <shader id>, patched by AdvancedCarShader
 	BYTE cockpitWheelShaderPushBytes[] = { 0x6a, 0x13 };	// push 0x13 (CGP4SteeringWheelShader)
 	DWORD cockpitDashShaderPush = 0x0046f9bc;	// push <shader id>
-	DWORD cockpitPointer = 0x00a4fcc8;			// CGP4Cockpit*
 	DWORD lodManagerPointer = 0x00a4f55c;
 	DWORD stWheelTeamOffsets = 0x006449f0;		// y, z per team
 	DWORD stWheelY = 0x00644bf8;
@@ -258,7 +257,6 @@ namespace SteeringWheels
 	DWORD BackupTextureBasePath = 0x0044f5c0;
 	DWORD SetTextureBasePath = 0x0044f4f0;
 	DWORD RestoreTextureBasePath = 0x0044f5e0;
-	DWORD AssetFileExists = 0x0046af40;
 	DWORD CockpitSetMeshTransforms = 0x0046fdc0;
 	DWORD DeviceGetRenderState = 0x0044d3b0;
 	DWORD DeviceQueueRenderState = 0x0044d290;
@@ -295,7 +293,6 @@ namespace SteeringWheels
 	typedef void(__thiscall* BackupTextureBasePathType)(BYTE*);
 	typedef void(__thiscall* SetTextureBasePathType)(BYTE*, const char*);
 	typedef void(__thiscall* RestoreTextureBasePathType)(BYTE*);
-	typedef int(__stdcall* AssetFileExistsType)(char*, int);
 	typedef void(__thiscall* CockpitSetMeshTransformsType)(BYTE*, BYTE*, BYTE*);
 	typedef int(__thiscall* DeviceGetRenderStateType)(BYTE*, DWORD, DWORD*);
 	typedef int(__thiscall* DeviceQueueRenderStateType)(BYTE*, DWORD, DWORD);
@@ -324,7 +321,6 @@ namespace SteeringWheels
 	BackupTextureBasePathType BackupTextureBasePathFunc = (BackupTextureBasePathType)BackupTextureBasePath;
 	SetTextureBasePathType SetTextureBasePathFunc = (SetTextureBasePathType)SetTextureBasePath;
 	RestoreTextureBasePathType RestoreTextureBasePathFunc = (RestoreTextureBasePathType)RestoreTextureBasePath;
-	AssetFileExistsType AssetFileExistsFunc = (AssetFileExistsType)AssetFileExists;
 	CockpitSetMeshTransformsType CockpitSetMeshTransformsFunc = (CockpitSetMeshTransformsType)CockpitSetMeshTransforms;
 	DeviceGetRenderStateType DeviceGetRenderStateFunc = (DeviceGetRenderStateType)DeviceGetRenderState;
 	DeviceQueueRenderStateType DeviceQueueRenderStateFunc = (DeviceQueueRenderStateType)DeviceQueueRenderState;
@@ -731,17 +727,12 @@ namespace SteeringWheels
 
 	bool assetFileExists(const string& fileName)
 	{
-		char fileNameBuffer[MAX_PATH];
-
-		strcpy_s(fileNameBuffer, fileName.c_str());
-
-		// GP4 returns 0 when the asset is found, both in cars.wad and on disk
-		return AssetFileExistsFunc(fileNameBuffer, 0) == 0;
+		return !assetFileMissing(fileName);
 	}
 
 	string carsFolderPath(const string& fileName)
 	{
-		return string(MemUtils::addressToPtr<char>(carsFolder)) + fileName;
+		return string(MemUtils::addressToPtr<char>(s_CARS)) + fileName;
 	}
 
 	string texFileName(string fileName)
@@ -2252,7 +2243,7 @@ namespace SteeringWheels
 
 	void __fastcall lcdDrawFunc(BYTE* lcd, void* /*edx*/)
 	{
-		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(cockpitPointer);
+		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(ptr_CGP4Cockpit);
 		BYTE* lcdMesh = lcd != NULL ? MemUtils::field<BYTE*>(lcd, LCD_MESH) : NULL;
 		BYTE* wheelMesh = (cockpit != NULL && cockpit == cockpitObject) ? MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH) : NULL;
 		BYTE* dashMesh = (cockpit != NULL && cockpit == cockpitObject) ? MemUtils::field<BYTE*>(cockpit, COCKPIT_DASH_MESH) : NULL;
@@ -2664,7 +2655,7 @@ namespace SteeringWheels
 	{
 		BYTE* lcd = MemUtils::addressToValue<BYTE*>(lcdPointer);
 		BYTE* data = carDynamicData.empty() ? NULL : carDynamicData[carIndex];
-		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(cockpitPointer);
+		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(ptr_CGP4Cockpit);
 		BYTE* lcdMesh = lcd != NULL ? MemUtils::field<BYTE*>(lcd, LCD_MESH) : NULL;
 
 		if (data == NULL || lcdMesh == NULL || MemUtils::addressToValue<DWORD>(vduLiveViewActive) != 0)
@@ -4003,7 +3994,7 @@ namespace SteeringWheels
 
 	int drawCockpitMeshWheels(BYTE* device, int skipCar)
 	{
-		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(cockpitPointer);
+		BYTE* cockpit = MemUtils::addressToValue<BYTE*>(ptr_CGP4Cockpit);
 		BYTE* lodManager = MemUtils::addressToValue<BYTE*>(lodManagerPointer);
 
 		if (device == NULL || cockpit == NULL || lodManager == NULL)

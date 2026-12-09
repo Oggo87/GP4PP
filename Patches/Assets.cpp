@@ -1,5 +1,8 @@
 #include "Assets.h"
 #include "../Utils/Helpers.h"
+#include "../Utils/GP4Mesh.h"
+#include "../Utils/GP4Cars.h"
+#include "../Utils/GP4Files.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include "../IniLib/IniLib.h"
 
@@ -23,6 +26,8 @@ namespace Assets
 		COCKPIT_TEX
 	};
 
+	const int NUM_ASSETS = 9;
+
 	//General Settings
 	bool trackFolders = false;
 
@@ -44,731 +49,429 @@ namespace Assets
 	//Array of mesh and textures filenames
 	string fileNames[9];
 
-	//map to store the variables for subsitution
-	map<string, string> variables;
+	// GP4's car mesh tables, per mesh type: front wheels, rear wheels, helmets, cockpits, cars
+	DWORD b_LoadSingleMeshForAllCars = 0x0064428c;	// bool[5], one shared mesh for all cars
+	DWORD arr_NLodsPerMeshType = 0x00644294;		// uint[5]
+	DWORD arr_LodsPerMeshType = 0x006442a8;			// uint[5][5], LOD file per LOD level
+	const int NUM_MESH_TYPES = 5;					// fixed in GP4.exe's data
+	const int NUM_LODS = 5;
+	const int MAX_LOD = NUM_LODS - 1;				// GP4 ships LOD files 0-4 per mesh type
+	const int NUM_SHARED_MESH_TYPES = 4;			// cars are always individual
 
-	//Target Addresses
-	DWORD individualMeshesAddress = 0x0064428C;
-	DWORD lodsPerMeshAddress = 0x00644294;
-	DWORD lodTableAddress = 0x006442A8;
-	DWORD meshFileNamesTable = 0x00644390;
+	// Readers, the fail-closed check that the tables are still there
+	DWORD singleMeshRead = 0x00485f2b;			// CGP4Car::CGP4Car: mov al, [esi + b_LoadSingleMeshForAllCars]
+	BYTE singleMeshReadBytes[] = { 0x8a, 0x86, 0x8c, 0x42, 0x64, 0x00 };
+	DWORD numLodsRead = 0x00486fae;				// LoadCarRelatedMesh: mov ecx, [eax * 4 + arr_NLodsPerMeshType]
+	BYTE numLodsReadBytes[] = { 0x8b, 0x0c, 0x85, 0x94, 0x42, 0x64, 0x00 };
+	DWORD lodTableRead = 0x0048706a;			// LoadCarRelatedMesh: lea esi, [eax * 4 + arr_LodsPerMeshType]
+	BYTE lodTableReadBytes[] = { 0x8d, 0x34, 0x85, 0xa8, 0x42, 0x64, 0x00 };
 
-	DWORD genericMeshStartAddress = 0x00487107;
-	DWORD individualMeshStartAddress = 0x00487085;
-	DWORD cockpitTextureSartAddress = 0x00486b8b;
-	DWORD helmetTexture1StartAddress = 0x00486c1b;
-	DWORD helmetTexture2StartAddress = 0x00486c5c;
-	DWORD collisionMeshStartAddress = 0x00485feb;
+	// LOD table settings, only for the rows the INI sets (LODTable or LOD0Only); the others stay GP4's
+	bool lodTableSet[NUM_MESH_TYPES] = {};
+	DWORD lodTable[NUM_MESH_TYPES][NUM_LODS] = {};
+	DWORD numLods[NUM_MESH_TYPES] = {};
 
-	DWORD cockpitMirrorsSingleStartAddress = 0x00485e55;
-	DWORD cockpitMirrorsPerCarStartAddress = 0x00485f43;
+	// LoadCarRelatedMesh: call sprintf, GP4's mesh file name (CARS\ + arr_MeshFileNames[type] + .gp4)
+	DWORD genericMeshName = 0x00487107;			// sprintf(out, format, lod)
+	DWORD individualMeshName = 0x00487085;		// sprintf(out, format, teamName, car, lod), then GP4's default car if missing
+	const SIZE_T MESH_FILE_NAME_SIZE = 1024;	// LoadCarRelatedMesh's meshFileName256[1024]
 
-	//Jump Back Addresses
-	DWORD genericMeshJumpBackAddress = 0x0048710C;
-	DWORD individualMeshJumpBackAddress = 0x0048708A;
-	DWORD cockpitTextureJumpBackAddress = 0x00486b90;
-	DWORD helmetTexture1JumpBackAddress = 0x00486c20;
-	DWORD helmetTexture2JumpBackAddress = 0x00486c61;
-	DWORD collisionMeshJumpBackAddress = 0x00485ff0;
+	// sprintf's arguments (the hook's frame)
+	const DWORD NAME_OUTPUT = 0x0;
+	const DWORD NAME_FORMAT = 0x4;
+	const DWORD GENERIC_LOD = 0x8;
+	const DWORD INDIVIDUAL_TEAM_NAME = 0x8;
+	const DWORD INDIVIDUAL_CAR = 0xc;
+	const DWORD INDIVIDUAL_LOD = 0x10;
 
-	DWORD cockpitMirrorsSingleJumpBackAddress = 0x00485e5b;
-	DWORD cockpitMirrorsPerCarJumpBackAddress = 0x00485f53;
+	// LoadCarRelatedMesh's arguments, above its 0x454 bytes of locals, 4 saved registers and the return address
+	const DWORD LCRM_ARGS = 0x468;
+	const DWORD LCRM_MESH_INDEX = 0x4;
+	const DWORD LCRM_TEAM_INDEX = 0x8;
+	const DWORD LCRM_NUM_ARGS = 4;
 
-	//Vars and Data Addresses
-	DWORD trackIndex = 0x007AD894;
-	DWORD carsFolder = 0x00644EE4;
-	DWORD gp4Extension = 0x0063EE08;
+	// CGP4Car::CGP4Car's frame, above LoadCarRelatedMesh's arguments (individual path only: the per-car call)
+	const DWORD CAR_CTOR_SAVED_ESI = 0x4;		// D3D_LoadCars' car slot, saved by the constructor
+	const DWORD CAR_CTOR_DRIVER_NUMBER = 0x2e8;	// driverNumber argument (byte)
+	const DWORD CAR_CTOR_TEAM_INDEX = 0x2fc;		// teamIndex argument
+	const DWORD CAR_CTOR_FIRST_DRIVER_INDEX = 0x300;	// firstDriverIndex argument
 
-	DWORD arrTeamNames = 0x643ba8;
-	DWORD arrLodsPerMeshType = 0x6442a8;
-	DWORD defaultTeam = 0x644edc;
-	DWORD cockpitTexture = 0x644d94;
-	DWORD helmetTexture1 = 0x644d84;
-	DWORD helmetTexture2 = 0x644d74;
+	// CGP4Car::CGP4Car: call sprintf, GP4's texture names, then GetTextureIndex (base path cars\)
+	DWORD cockpitTextureName = 0x00486b8b;		// sprintf(out, "cp_%s.tga", teamName)
+	DWORD helmetTexture1Name = 0x00486c1b;		// sprintf(out, "Driver%d_1.tga", driverNumber), car loaded normally
+	DWORD helmetTexture2Name = 0x00486c5c;		// sprintf(out, "Driver%d_2.tga", driverNumber or 18 for GP4's default car)
+	const SIZE_T TEXTURE_FILE_NAME_SIZE = 512;	// the constructor's textureName[512]
+
+	const DWORD TEXTURE_NAME_ARG = 0x8;			// teamName (cockpit), driver number (helmets)
+	const DWORD TEXTURE_NAME_ARGS_SIZE = 3 * sizeof(DWORD);
+
+	DWORD DAT_00a4d689 = 0x00a4d689;	// byte, LoadCarRelatedMesh: the car's LOD 0 fell back to GP4's default car (reset per car at 0x00485f22)
+
+	DWORD arr_TeamNames = 0x00643ba8;				// string[32][11]
+	const int NUM_TEAM_NAMES = 11;					// fixed in GP4.exe's data
+	const DWORD TEAM_NAME_SIZE = 0x20;
+
+	// CGP4Car::CGP4Car: push <collision mesh name>, then OpenFile(name, "rb")
+	DWORD collisionMeshName = 0x00485feb;
+	DWORD collisionMeshNameJumpBack = 0x00485ff0;
+	BYTE collisionMeshNameBytes[] = { 0x68, 0x44, 0x4e, 0x64, 0x00 };	// push s_CARS\CAR_COLLISION_MESH.CT
+	DWORD s_CARS_CAR_COLLISION_MESH_CT = 0x00644e44;
+	const DWORD COLLISION_NAME_ARGS_SIZE = sizeof(DWORD);			// GP4's push "rb", above the constructor's frame
+
+	// Cockpit mirror (CGP4Car::CGP4Car)
+	DWORD genericCockpitMirror = 0x00485e55;		// mov ecx, [ptr_CGP4Cockpit], before GetMirrorRenderTexture
+	DWORD genericCockpitMirrorJumpBack = 0x00485e5b;
+	DWORD genericCockpitMirrorSkip = 0x00485e90;	// after SetTextureSlot?, GP4's own skip target
+	BYTE genericCockpitMirrorBytes[] = { 0x8b, 0x0d, 0xc8, 0xfc, 0xa4, 0x00 };
+
+	DWORD carMeshLoad = 0x00485f43;				// call LoadCarRelatedMesh, per car, individual mesh types
+	DWORD carMeshLoadJumpBack = 0x00485f53;		// GP4's jmp target after the call
+	DWORD carMeshLoadJmp = 0x00485f48;
+	BYTE carMeshLoadJmpBytes[] = { 0xeb, 0x09 };	// jmp 0x00485f53
+
+	DWORD ptr_ArrayGenericMeshes = 0x00a4d670;		// CGP4CarRelatedMeshContainer*[5], shared mesh per type (null if individual)
+	DWORD renderTextureManager = 0x00a51f9c;
+
+	// CGP4CarRelatedMeshContainer fields
+	const DWORD MESH_CONTAINER_LOD0_MESH = 0x4;		// cgp4meshLodsArray_0x4[0]
+	const DWORD MESH_CONTAINER_MIRROR_SLOT = 0x58;	// swapTextureIndices_0x54[0].texture2Index_0x4
 
 	//Function Addresses
-	DWORD ReplaceWildCards = 0x005DB088;
-	DWORD AssetFileExists = 0x0046af40;
-
 	DWORD LoadCarRelatedMesh = 0x00486f60;
-	DWORD UnkFunction1 = 0x00470d70;
-	DWORD UnkFunction2 = 0x0045e770;
-	DWORD UnkMaterialFunction = 0x00459290;
-	DWORD meth_0x457660 = 0x00457660;
-	DWORD meth_0x459600 = 0x00459600;
 
 	//Function Pointers
-	typedef int(__stdcall* AssetFileExistsType)(char*, int);
-	AssetFileExistsType AssetFileExistsFunc = NULL;
+	typedef int(__thiscall* GetMirrorRenderTextureType)(BYTE*);
+	typedef int(__thiscall* GetRenderTextureIndexType)(BYTE*, int);
+	const GetMirrorRenderTextureType GetMirrorRenderTextureFunc = (GetMirrorRenderTextureType)0x00470d70;	// CGP4Cockpit::GetMirrorRenderTexture
+	const GetRenderTextureIndexType GetRenderTextureIndexFunc = (GetRenderTextureIndexType)0x0045e770;	// RenderTextureManager::GetRenderTextureIndex?
 
-	//Storage Variables
-	DWORD eaxVar, ecxVar, edxVar, espVar;
-	DWORD fileNameVar;
-	int assetIndex;
-	int track;
-
-
-	string collisionMesh = "";
-
-	DWORD fileNotExists = false;
-
-	char textureFileName[128] = "";
-
-	void prepFileNameString(DWORD& fileNameStr)
+	// The name GP4's check needs: meshes as they are; textures under CARS\, .tga as .tex (GP4 loads the .tex)
+	static string checkName(int asset, const string& path)
 	{
-		//comparison has to include subfolders within cars.wad (i.e. cars\ in this case)
-		string carsFolderString = MemUtils::addressToPtr<char>(carsFolder);
-		string textureFileNameString = MemUtils::addressToPtr<char>(fileNameStr);
-		string tgaExtension = ".tga";
-		string texExtension = ".tex";
+		if (asset <= ASSET_ID::COLLISION_MESH)
+			return path;
 
-		size_t extensionPos = textureFileNameString.find(tgaExtension);
+		string name = path;
+		size_t extension = name.find(".tga");
 
-		if (extensionPos != std::string::npos)
-		{
-			textureFileNameString.replace(extensionPos, tgaExtension.length(), texExtension);
-		}
+		if (extension != string::npos)
+			name.replace(extension, 4, ".tex");
 
-
-		strcpy_s(textureFileName, (carsFolderString + textureFileNameString).c_str());
-
-		fileNameStr = PtrToUlong(textureFileName);
+		return MemUtils::addressToPtr<char>(s_CARS) + name;
 	}
 
-	void calcFileName(bool useDefaultFileName = false)
+	// cars folder (meshes, collision mesh) + pattern with variables + .gp4 (meshes)
+	static string assetPath(int asset, const string& pattern, const map<string, string>& vars)
 	{
-		//Get Cars folder and .gp4 extension to compose file path
-		string carsFolderString = MemUtils::addressToPtr<char>(carsFolder);
-		string gp4ExtensionString = MemUtils::addressToPtr<char>(gp4Extension);
+		string path = asset <= ASSET_ID::COLLISION_MESH ? MemUtils::addressToPtr<char>(s_CARS) : "";
 
-		//Compose file path, including variables
-		string path = "";
-		if (assetIndex <= ASSET_ID::COLLISION_MESH)
-		{
-			path += carsFolderString;
-		}
+		path += replaceVariables(pattern, vars);
 
-		path += replaceVariables(useDefaultFileName ? defaultFileNames[assetIndex] : fileNames[assetIndex], variables);
+		if (asset <= ASSET_ID::CARS)
+			path += MemUtils::addressToPtr<char>(s_gp4);
 
-		if (assetIndex <= ASSET_ID::CARS)
-		{
-			path += gp4ExtensionString;
-		}
-
-		if (useDefaultFileName)
-		{
-			OutputGP4PPDebugString("Reverting to default GP4 file name [");
-		}
-
-		OutputGP4PPDebugString(path.c_str());
-
-		if (useDefaultFileName)
-		{
-			OutputGP4PPDebugString("]");
-		}
-
-		if (assetIndex == ASSET_ID::COLLISION_MESH)
-		{
-			//save path to collision mesh variable
-			collisionMesh = path;
-		}
-		else
-		{
-			//The first value in the stack is the string that needs to be replaced
-			char* stackPtr = MemUtils::addressToValue<char*>(espVar);
-
-			memcpy(stackPtr, path.c_str(), path.size() + 1);
-		}
-
+		return path;
 	}
 
-	void initMeshIndex(bool individual = false)
+	// After GP4's sprintf: GP4++'s name if its file exists, else with the fallback track, else GP4's own
+	static void assetFileName(char* gp4Name, int asset, map<string, string>& vars, SIZE_T bufferSize)
 	{
-		//0x00000478
-		//0x00000480 for individual meshes
+		if (asset < 0 || asset >= NUM_ASSETS || fileNames[asset] == defaultFileNames[asset])
+			return;
 
-		int meshIndexStack = espVar + 0x478;
+		int trackIndex = MemUtils::addressToValue<int>(g_selectedTrackIndex);
 
-		if (individual)
+		vars["track"] = to_string(trackIndex + 1);
+		string path = assetPath(asset, fileNames[asset], vars);
+		OutputGP4PPDebugString(path);
+
+		if (assetFileMissing(checkName(asset, path)))
 		{
-			meshIndexStack += 0x08;
-		}
+			string fallback;
 
-		assetIndex = MemUtils::addressToValue<int>(meshIndexStack);
-	}
-
-	void initTrackIndex(bool fallback = false)
-	{
-		if (fallback)
-		{
-			track = tracks[assetIndex][MemUtils::addressToValue<int>(trackIndex)];
-		}
-		else
-		{
-			track = MemUtils::addressToValue<int>(trackIndex) + 1;
-		}
-	}
-
-	void initGenericMeshVariables()
-	{
-		//clear map and save all necessary variables/values
-		variables.clear();
-		variables["track"] = to_string(track);
-		variables["lod"] = to_string(MemUtils::addressToValue<int>(espVar + 0x08));
-	}
-
-	__declspec(naked) void genericMeshFunc()
-	{
-		//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-		__asm call ReplaceWildCards
-
-		//save stack pointer
-		__asm mov espVar, ESP
-
-		//set current mesh index
-		initMeshIndex();
-
-		//set current track index
-		initTrackIndex();
-
-		//set variables
-		initGenericMeshVariables();
-
-		//calculate new file name
-		calcFileName();
-
-		//save volatile registers
-		RegUtils::saveVolatileRegisters();
-
-		fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-		//check if file exists
-		fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-		//restore volatile registers
-		RegUtils::restoreVolatileRegisters();
-
-		//fall-back to specified track index
-		if (fileNotExists)
-		{
-			//set fall-back track index
-			initTrackIndex(true);
-
-			//set variables
-			initGenericMeshVariables();
-
-			OutputDebugStringA("Reverting to default track [");
-
-			//calculate new file name
-			calcFileName();
-
-			OutputDebugStringA("]");
-
-			//save volatile registers
-			RegUtils::saveVolatileRegisters();
-
-			fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-			//check if file exists
-			fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-			//restore volatile registers
-			RegUtils::restoreVolatileRegisters();
-
-			//fall-back to default GP4 file name
-			if (fileNotExists)
+			if (trackIndex >= 0 && trackIndex < (int)tracks[asset].size())
 			{
-				//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-				__asm call ReplaceWildCards
-
-				//calculate new file name using GP4 default naming convention
-				calcFileName(true);
+				vars["track"] = to_string(tracks[asset][trackIndex]);
+				fallback = assetPath(asset, fileNames[asset], vars);
 			}
-		}
 
-		__asm jmp genericMeshJumpBackAddress //jump back into regular flow
-	}
-
-	void initIndividualMeshVariables()
-	{
-		//clear map and save all necessary variables/values
-		variables.clear();
-		variables["track"] = to_string(track);
-		variables["teamname"] = MemUtils::addressToValue<char*>(espVar + 0x08);
-		variables["car"] = to_string(MemUtils::addressToValue<int>(espVar + 0x0C));
-		variables["lod"] = to_string(MemUtils::addressToValue<int>(espVar + 0x10));
-		variables["team"] = to_string(MemUtils::addressToValue<int>(espVar + 0x484) + 1); //19E20C
-		variables["driver"] = to_string(MemUtils::addressToValue<int>(espVar + 0x774) & 0xFF); //0019E4FC - The driver number is only the first byte of the DWORD 
-		variables["driverindex"] = to_string(MemUtils::addressToValue<int>(espVar + 0x484 + 0x0C) + 1); //19E218
-	}
-
-	__declspec(naked) void individualMeshFunc()
-	{
-		//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-		__asm call ReplaceWildCards
-
-		//save stack pointer
-		__asm mov espVar, ESP
-
-		//set current mesh index
-		initMeshIndex(true);
-
-		//set current track index
-		initTrackIndex();
-
-		//set variables
-		initIndividualMeshVariables();
-
-		//calculate new file name
-		calcFileName();
-
-		//save volatile registers
-		RegUtils::saveVolatileRegisters();
-
-		fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-		//check if file exists
-		fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-		//restore volatile registers
-		RegUtils::restoreVolatileRegisters();
-
-		//fall-back to specified track index
-		if (fileNotExists)
-		{
-			//set fall-back track index
-			initTrackIndex(true);
-
-			//set variables
-			initIndividualMeshVariables();
-
-			OutputDebugStringA("Reverting to default track [");
-
-			//calculate new file name
-			calcFileName();
-
-			OutputDebugStringA("]");
-
-			//save volatile registers
-			RegUtils::saveVolatileRegisters();
-
-			fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-			//check if file exists
-			fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-			//restore volatile registers
-			RegUtils::restoreVolatileRegisters();
-
-			//fall-back to default GP4 file name
-			if (fileNotExists)
+			// Only a different file: without {track} it's the same name
+			if (!fallback.empty() && fallback != path)
 			{
-				//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-				__asm call ReplaceWildCards
-
-				//calculate new file name using GP4 default naming convention
-				calcFileName(true);
+				OutputGP4PPDebugString("Reverting to default track [" + fallback + "]");
+				path = assetFileMissing(checkName(asset, fallback)) ? "" : fallback;
 			}
-		}
-
-		__asm jmp individualMeshJumpBackAddress //jump back into regular flow
-	}
-
-	void initAssetIndex(ASSET_ID index)
-	{
-		assetIndex = index;
-	}
-
-	void initCockpitTextureVariables()
-	{
-		//clear map and save all necessary variables/values
-		variables.clear();
-		variables["track"] = to_string(track);
-		variables["teamname"] = MemUtils::addressToValue<char*>(espVar + 0x08);
-		variables["car"] = to_string(MemUtils::addressToValue<int>(espVar + 0x14) + 1);
-		variables["team"] = to_string(MemUtils::addressToValue<int>(espVar + 0x0C) + 1);
-		variables["driver"] = to_string(MemUtils::addressToValue<int>(espVar + 0x2f4) & 0xFF); //The driver number is only the first byte of the DWORD
-		variables["driverindex"] = to_string(MemUtils::addressToValue<int>(espVar + 0x10) + 1);
-	}
-
-	__declspec(naked) void cockpitTextureFunc()
-	{
-		//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-		__asm call ReplaceWildCards
-
-		//save stack pointer
-		__asm mov espVar, ESP
-
-		//set cockpit asset index
-		initAssetIndex(COCKPIT_TEX);
-
-		//set current track index
-		initTrackIndex();
-
-		//set variables
-		initCockpitTextureVariables();
-
-		//calculate new file name
-		calcFileName();
-
-		//save volatile registers
-		RegUtils::saveVolatileRegisters();
-
-		fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-		prepFileNameString(fileNameVar);
-
-		//check if file exists
-		fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-		//restore volatile registers
-		RegUtils::restoreVolatileRegisters();
-
-		//fall-back to specified track index
-		if (fileNotExists)
-		{
-			//set fall-back track index
-			initTrackIndex(true);
-
-			//set variables
-			initCockpitTextureVariables();
-
-			OutputDebugStringA("Reverting to default track [");
-
-			//calculate new file name
-			calcFileName();
-
-			OutputDebugStringA("]");
-
-			//save volatile registers
-			RegUtils::saveVolatileRegisters();
-
-			fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-			prepFileNameString(fileNameVar);
-
-			//check if file exists
-			fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-			//restore volatile registers
-			RegUtils::restoreVolatileRegisters();
-
-			//fall-back to default GP4 file name
-			if (fileNotExists)
+			else
 			{
-				//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-				__asm call ReplaceWildCards
-
-				//calculate new file name using GP4 default naming convention
-				calcFileName(true);
+				path = "";
 			}
 		}
 
-		__asm jmp cockpitTextureJumpBackAddress //jump back into regular flow
-	}
-
-	void initHelmetTextureVariables()
-	{
-		int teamIndex = MemUtils::addressToValue<int>(espVar + 0x0C);
-		//clear map and save all necessary variables/values
-		variables.clear();
-		variables["track"] = to_string(track);
-		variables["teamname"] = MemUtils::addressToPtr<char>(arrTeamNames + (teamIndex * 0x20));
-		variables["car"] = to_string(MemUtils::addressToValue<int>(espVar + 0x14) + 1);
-		variables["team"] = to_string(teamIndex + 1);
-		variables["driver"] = to_string(MemUtils::addressToValue<int>(espVar + 0x08));
-		variables["driverindex"] = to_string(MemUtils::addressToValue<int>(espVar + 0x10) + 1);
-	}
-
-	void defaultHelmetTextureFileName()
-	{
-		OutputGP4PPDebugString("Reverting to default track [");
-
-		//calculate new file name
-		calcFileName();
-
-		OutputGP4PPDebugString("]");
-	}
-
-	__declspec(naked) void helmetTexture1Func()
-	{
-		//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-		__asm call ReplaceWildCards
-
-		//save stack pointer
-		__asm mov espVar, ESP
-
-		//set helmet 1 asset index
-		initAssetIndex(HELMET_1);
-
-		//set current track index
-		initTrackIndex();
-
-		//set variables
-		initHelmetTextureVariables();
-
-		//calculate new file name
-		calcFileName();
-
-		//save volatile registers
-		RegUtils::saveVolatileRegisters();
-
-		fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-		prepFileNameString(fileNameVar);
-
-		//check if file exists
-		fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-		//restore volatile registers
-		RegUtils::restoreVolatileRegisters();
-
-		//fall-back to specified track index
-		if (fileNotExists)
+		if (path.empty())
 		{
-			//set fall-back track index
-			initTrackIndex(true);
-
-			//set variables
-			initHelmetTextureVariables();
-
-			//revert to	default file name
-			defaultHelmetTextureFileName();
-
-			//save volatile registers
-			RegUtils::saveVolatileRegisters();
-
-			fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-			prepFileNameString(fileNameVar);
-
-			//check if file exists
-			fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-			//restore volatile registers
-			RegUtils::restoreVolatileRegisters();
-
-			//fall-back to default GP4 file name
-			if (fileNotExists)
-			{
-				//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-				__asm call ReplaceWildCards
-
-				//calculate new file name using GP4 default naming convention
-				calcFileName(true);
-			}
+			OutputGP4PPDebugString("Reverting to GP4's file name [" + string(gp4Name) + "]");
+			return;
 		}
 
-		__asm jmp helmetTexture1JumpBackAddress //jump back into regular flow
-	}
-
-	__declspec(naked) void helmetTexture2Func()
-	{
-
-		//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-		__asm call ReplaceWildCards
-
-		//save stack pointer
-		__asm mov espVar, ESP
-
-		//set helmet 2 asset index
-		initAssetIndex(HELMET_2);
-
-		//set current track index
-		initTrackIndex();
-
-		//set variables
-		initHelmetTextureVariables();
-
-		//calculate new file name
-		calcFileName();
-
-		//save volatile registers
-		RegUtils::saveVolatileRegisters();
-
-		fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-		prepFileNameString(fileNameVar);
-
-		//check if file exists
-		fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-		//restore volatile registers
-		RegUtils::restoreVolatileRegisters();
-
-		//fall-back to specified track index
-		if (fileNotExists)
+		if (path.size() >= bufferSize)
 		{
-			//set fall-back track index
-			initTrackIndex(true);
-
-			//set variables
-			initHelmetTextureVariables();
-
-			//revert to	default file name
-			defaultHelmetTextureFileName();
-
-			//save volatile registers
-			RegUtils::saveVolatileRegisters();
-
-			fileNameVar = MemUtils::addressToValue<DWORD>(espVar);
-
-			//check if file exists
-			fileNotExists = AssetFileExistsFunc((char*)fileNameVar, 0);
-
-			prepFileNameString(fileNameVar);
-
-			//restore volatile registers
-			RegUtils::restoreVolatileRegisters();
-
-			//fall-back to default GP4 file name
-			if (fileNotExists)
-			{
-				//dummy call to ReplaceWildCards to ensure registries and stack are properly set
-				__asm call ReplaceWildCards
-
-				//calculate new file name using GP4 default naming convention
-				calcFileName(true);
-			}
+			OutputGP4PPDebugString("File name too long, GP4's kept [" + path + "]");
+			return;
 		}
 
-		__asm jmp helmetTexture2JumpBackAddress //jump back into regular flow
+		memcpy(gp4Name, path.c_str(), path.size() + 1);
 	}
 
-	__declspec(naked) void checkNullPointerSingleCockpitMirrors() {
-
-		//if 0x00a4d67c is null, skip to 0x00485e90, else continue to normal flow
-		__asm {
-			mov ECX, dword ptr[0x00a4d67c]
-			mov ECX, dword ptr[ECX]
-			mov ecxVar, ECX
-		}
-
-		//original instructions
-		__asm {
-			mov ECX, dword ptr[0x00a4fcc8]
-			mov ECX, dword ptr[ECX]
-		}
-
-		if (ecxVar == 0) {
-			cockpitMirrorsSingleJumpBackAddress = 0x00485e90;
-		}
-		__asm jmp cockpitMirrorsSingleJumpBackAddress //jump back
-	}
-
-	__declspec(naked) void applyCockpitMirrorsPerCar() {
-
-		__asm call LoadCarRelatedMesh
-
-		//copy of original code for mirrors, adapted for individual cars
-		__asm {
-			mov ECX, dword ptr[0x00a4fcc8]
-			mov ECX, dword ptr[ECX]
-			call UnkFunction1	//return EAX 0x0D
-			cmp EAX, -1
-			jz skip //0x00485e90
-			mov ECX, dword ptr[0x00a51f9c]
-			mov ECX, dword ptr[ECX]	//valid dynamic address
-			push EAX
-			call UnkFunction2	//return EAX 0x0320
-			cmp EAX, -1
-			jz skip //0x00485e90
-			mov EDX, dword ptr[EDI]
-			mov ECX, dword ptr[EDX + 0x58]
-			cmp ECX, -1
-			jz skip //0x00485e90
-			push 0x1
-			push EAX
-			push ECX
-			mov ECX, dword ptr[EDX + 0x4]
-			call UnkMaterialFunction
-		}
-
-	skip:
-
-		__asm jmp cockpitMirrorsPerCarJumpBackAddress //jump back into regular flow
-	}
-
-	void initCollisionMeshVariables()
+	static void __cdecl genericMeshFileName(BYTE* frame)
 	{
-		int teamIndex = MemUtils::addressToValue<int>(espVar + 0x04);
-		//clear map and save all necessary variables/values
-		variables.clear();
-		variables["track"] = to_string(track);
-		variables["teamname"] = MemUtils::addressToPtr<char>(arrTeamNames + (teamIndex * 0x20));
-		variables["car"] = to_string(MemUtils::addressToValue<int>(espVar + 0x0c) + 1);
-		variables["team"] = to_string(teamIndex + 1);
-		variables["driver"] = to_string(MemUtils::addressToValue<int>(espVar + 0x2EC) & 0xFF); //19E4DC - 19E1F0 - The driver number is only the first byte of the DWORD 
-		variables["driverindex"] = to_string(MemUtils::addressToValue<int>(espVar + 0x08) + 1);
+		char* out = MemUtils::field<char*>(frame, NAME_OUTPUT);
+		int lod = MemUtils::field<int>(frame, GENERIC_LOD);
+
+		// GP4's own name first
+		GP4SprintfFunc(out, MemUtils::field<char*>(frame, NAME_FORMAT), lod);
+
+		BYTE* args = frame + 3 * sizeof(DWORD) + LCRM_ARGS;
+
+		map<string, string> vars;
+		vars["lod"] = to_string(lod);
+
+		assetFileName(out, MemUtils::field<int>(args, LCRM_MESH_INDEX), vars, MESH_FILE_NAME_SIZE);
 	}
 
-	__declspec(naked) void collisionMeshFunc()
+	static void __cdecl individualMeshFileName(BYTE* frame)
 	{
-		//save stack pointer
-		__asm mov espVar, ESP
+		char* out = MemUtils::field<char*>(frame, NAME_OUTPUT);
+		char* teamName = MemUtils::field<char*>(frame, INDIVIDUAL_TEAM_NAME);
+		int car = MemUtils::field<int>(frame, INDIVIDUAL_CAR);
+		int lod = MemUtils::field<int>(frame, INDIVIDUAL_LOD);
 
-		//set collision mesh asset index
-		initAssetIndex(COLLISION_MESH);
+		// GP4's own name first
+		GP4SprintfFunc(out, MemUtils::field<char*>(frame, NAME_FORMAT), teamName, car, lod);
 
-		//set current track index
-		initTrackIndex();
+		BYTE* args = frame + 5 * sizeof(DWORD) + LCRM_ARGS;
+		BYTE* carCtor = args + LCRM_NUM_ARGS * sizeof(DWORD);
 
-		//set variables
-		initCollisionMeshVariables();
+		map<string, string> vars;
+		vars["teamname"] = teamName;
+		vars["car"] = to_string(car);
+		vars["lod"] = to_string(lod);
+		vars["team"] = to_string(MemUtils::field<int>(args, LCRM_TEAM_INDEX) + 1);
+		vars["driver"] = to_string(MemUtils::field<BYTE>(carCtor, CAR_CTOR_DRIVER_NUMBER));
+		vars["driverindex"] = to_string(MemUtils::field<int>(carCtor, CAR_CTOR_SAVED_ESI) + 1);
 
-		//calculate new file name
-		calcFileName();
+		assetFileName(out, MemUtils::field<int>(args, LCRM_MESH_INDEX), vars, MESH_FILE_NAME_SIZE);
+	}
 
-		//save volatile registers
-		RegUtils::saveVolatileRegisters();
-
-		//check if file exists
-		fileNotExists = AssetFileExistsFunc((char*)collisionMesh.c_str(), 0);
-
-		//restore volatile registers
-		RegUtils::restoreVolatileRegisters();
-
-		//fall-back to specified track index
-		if (fileNotExists)
+	// Called in place of GP4's call sprintf: [esp + 4] is sprintf's arguments
+	__declspec(naked) void genericMeshFileNameHook()
+	{
+		__asm
 		{
-			//set fall-back track index
-			initTrackIndex(true);
-
-			//set variables
-			initCollisionMeshVariables();
-
-			OutputDebugStringA("Reverting to default track [");
-
-			//calculate new file name
-			calcFileName();
-
-			OutputDebugStringA("]");
-
-			//save volatile registers
-			RegUtils::saveVolatileRegisters();
-
-			__asm { //check if file exists
-				push 0
-				push collisionMesh //filename
-				call AssetFileExists
-				mov fileNotExists, EAX //save comparison result
-			}
-
-			//restore volatile registers
-			RegUtils::restoreVolatileRegisters();
-
-			//fall-back to default GP4 file name
-			if (fileNotExists)
-			{
-				//calculate new file name using GP4 default naming convention
-				calcFileName(true);
-			}
+			lea eax, [esp + 4]
+			push eax
+			call genericMeshFileName
+			add esp, 4
+			ret
 		}
+	}
 
-		//push new collision mesh file name
-		__asm push collisionMesh
+	__declspec(naked) void individualMeshFileNameHook()
+	{
+		__asm
+		{
+			lea eax, [esp + 4]
+			push eax
+			call individualMeshFileName
+			add esp, 4
+			ret
+		}
+	}
 
-		__asm jmp collisionMeshJumpBackAddress //jump back into regular flow
+	// Variables shared by the car's textures and collision mesh, from the constructor's frame
+	static map<string, string> carVariables(BYTE* carCtor)
+	{
+		map<string, string> vars;
+		vars["car"] = to_string(MemUtils::field<int>(carCtor, CAR_CTOR_FIRST_DRIVER_INDEX) + 1);
+		vars["team"] = to_string(MemUtils::field<int>(carCtor, CAR_CTOR_TEAM_INDEX) + 1);
+		vars["driverindex"] = to_string(MemUtils::field<int>(carCtor, CAR_CTOR_SAVED_ESI) + 1);
+		return vars;
+	}
+
+	static void __cdecl cockpitTextureFileName(BYTE* frame)
+	{
+		char* out = MemUtils::field<char*>(frame, NAME_OUTPUT);
+		char* teamName = MemUtils::field<char*>(frame, TEXTURE_NAME_ARG);
+
+		// GP4's own name first
+		GP4SprintfFunc(out, MemUtils::field<char*>(frame, NAME_FORMAT), teamName);
+
+		BYTE* carCtor = frame + TEXTURE_NAME_ARGS_SIZE;
+
+		map<string, string> vars = carVariables(carCtor);
+		vars["teamname"] = teamName;
+		vars["driver"] = to_string(MemUtils::field<BYTE>(carCtor, CAR_CTOR_DRIVER_NUMBER));
+
+		assetFileName(out, COCKPIT_TEX, vars, TEXTURE_FILE_NAME_SIZE);
+	}
+
+	static void helmetTextureFileName(BYTE* frame, int asset)
+	{
+		char* out = MemUtils::field<char*>(frame, NAME_OUTPUT);
+		int driver = MemUtils::field<int>(frame, TEXTURE_NAME_ARG);	// GP4's: the driver's, or 18 for the default car
+
+		// GP4's own name first
+		GP4SprintfFunc(out, MemUtils::field<char*>(frame, NAME_FORMAT), driver);
+
+		// GP4's default car: GP4's default helmets (Driver18), like helmet 1's own call
+		if (MemUtils::addressToValue<BYTE>(DAT_00a4d689) != 0)
+			return;
+
+		BYTE* carCtor = frame + TEXTURE_NAME_ARGS_SIZE;
+		int teamIndex = MemUtils::field<int>(carCtor, CAR_CTOR_TEAM_INDEX);
+
+		// Only for a team in GP4's table: otherwise GP4's name
+		if (teamIndex < 0 || teamIndex >= NUM_TEAM_NAMES)
+			return;
+
+		map<string, string> vars = carVariables(carCtor);
+		vars["teamname"] = MemUtils::addressToPtr<char>(arr_TeamNames + teamIndex * TEAM_NAME_SIZE);
+		vars["driver"] = to_string(driver);
+
+		assetFileName(out, asset, vars, TEXTURE_FILE_NAME_SIZE);
+	}
+
+	static void __cdecl helmetTexture1FileName(BYTE* frame) { helmetTextureFileName(frame, HELMET_1); }
+	static void __cdecl helmetTexture2FileName(BYTE* frame) { helmetTextureFileName(frame, HELMET_2); }
+
+	// Called in place of GP4's call sprintf: [esp + 4] is sprintf's arguments
+	__declspec(naked) void cockpitTextureFileNameHook()
+	{
+		__asm
+		{
+			lea eax, [esp + 4]
+			push eax
+			call cockpitTextureFileName
+			add esp, 4
+			ret
+		}
+	}
+
+	__declspec(naked) void helmetTexture1FileNameHook()
+	{
+		__asm
+		{
+			lea eax, [esp + 4]
+			push eax
+			call helmetTexture1FileName
+			add esp, 4
+			ret
+		}
+	}
+
+	__declspec(naked) void helmetTexture2FileNameHook()
+	{
+		__asm
+		{
+			lea eax, [esp + 4]
+			push eax
+			call helmetTexture2FileName
+			add esp, 4
+			ret
+		}
+	}
+
+	// GP4's mirror texture for a cockpit mesh (0x00485e55 - 0x00485e8b), for a car's own cockpit
+	static void __cdecl applyCockpitMirror(BYTE* meshContainer)
+	{
+		if (meshContainer == NULL)
+			return;
+
+		int renderTexture = GetMirrorRenderTextureFunc(MemUtils::addressToValue<BYTE*>(ptr_CGP4Cockpit));
+		if (renderTexture == -1)
+			return;
+
+		int textureIndex = GetRenderTextureIndexFunc(MemUtils::addressToValue<BYTE*>(renderTextureManager), renderTexture);
+		if (textureIndex == -1)
+			return;
+
+		int slot = MemUtils::field<int>(meshContainer, MESH_CONTAINER_MIRROR_SLOT);
+		if (slot == -1)
+			return;
+
+		SetTextureSlotFunc(MemUtils::field<BYTE*>(meshContainer, MESH_CONTAINER_LOD0_MESH), slot, textureIndex, true);
+	}
+
+	// No shared cockpit (individual cockpits): skip GP4's mirror block instead of reading the null mesh
+	__declspec(naked) void genericCockpitMirrorHook()
+	{
+		__asm
+		{
+			mov ecx, ptr_ArrayGenericMeshes
+			cmp dword ptr [ecx + 0xc], 0		// [COCKPITS]
+			je noGenericCockpit
+
+			mov ecx, ptr_CGP4Cockpit
+			mov ecx, dword ptr [ecx]			// original: mov ecx, [ptr_CGP4Cockpit]
+			jmp genericCockpitMirrorJumpBack
+
+		noGenericCockpit:
+			jmp genericCockpitMirrorSkip
+		}
+	}
+
+	// Per car, individual mesh types: GP4's load, then the mirror on the car's own cockpit
+	__declspec(naked) void carMeshLoadHook()
+	{
+		__asm
+		{
+			call LoadCarRelatedMesh				// original, GP4's arguments (__thiscall, RET 0x10)
+
+			cmp esi, 3							// mesh type: COCKPITS
+			jne done
+			push dword ptr [edi]				// the car's CGP4CarRelatedMeshContainer*
+			call applyCockpitMirror
+			add esp, 4
+
+		done:
+			jmp carMeshLoadJumpBack
+		}
+	}
+
+	// OpenFile's name: GP4++'s if its file exists, else with the fallback track, else GP4's own
+	static char collisionMeshFileNameBuffer[MAX_PATH];
+
+	static const char* __cdecl collisionMeshFileName(BYTE* frame)
+	{
+		const char* gp4Name = MemUtils::addressToPtr<char>(s_CARS_CAR_COLLISION_MESH_CT);
+
+		BYTE* carCtor = frame + COLLISION_NAME_ARGS_SIZE;
+		int teamIndex = MemUtils::field<int>(carCtor, CAR_CTOR_TEAM_INDEX);
+
+		// Only for a team in GP4's table, and a GP4 name that fits: otherwise GP4's name
+		if (teamIndex < 0 || teamIndex >= NUM_TEAM_NAMES || strcpy_s(collisionMeshFileNameBuffer, gp4Name) != 0)
+			return gp4Name;
+
+		map<string, string> vars = carVariables(carCtor);
+		vars["teamname"] = MemUtils::addressToPtr<char>(arr_TeamNames + teamIndex * TEAM_NAME_SIZE);
+		vars["driver"] = to_string(MemUtils::field<BYTE>(carCtor, CAR_CTOR_DRIVER_NUMBER));
+
+		assetFileName(collisionMeshFileNameBuffer, COLLISION_MESH, vars, sizeof(collisionMeshFileNameBuffer));
+
+		return collisionMeshFileNameBuffer;
+	}
+
+	// In place of GP4's push <name>: pushes the name to use
+	__declspec(naked) void collisionMeshFileNameHook()
+	{
+		__asm
+		{
+			mov eax, esp
+			push eax					// GP4's frame: push "rb", then the constructor's
+			call collisionMeshFileName
+			add esp, 4
+			push eax					// OpenFile's name
+			jmp collisionMeshNameJumpBack
+		}
 	}
 
 	void LoadSettings(IniFile iniSettings)
@@ -797,8 +500,6 @@ namespace Assets
 				}
 				catch (exception ex) {}
 
-				MemUtils::patchValue(individualMeshesAddress + assetIndex, !individualMeshesEnabled[assetIndex]);
-
 				OutputGP4PPDebugString("Individual " + assetNames[assetIndex] + ": " + (individualMeshesEnabled[assetIndex] ? "Enabled" : "Disabled"));
 			}
 
@@ -823,45 +524,48 @@ namespace Assets
 						lodEntries = iniSettings["LODTable"][assetIDs[assetIndex]].getVectorAs<int>();
 					}
 					catch (exception ex) {}
+				}
 
+				// LOD 0 Only: GP4's single LOD row (0, 0, 0, 0, 0); no entries: GP4's own row
+				lodTableSet[assetIndex] = lod0Only[assetIndex] || !lodEntries.empty();
+
+				// Only LOD files GP4 has (0-4): otherwise GP4's own row
+				for (int lodIndex = 0; lodTableSet[assetIndex] && lodIndex < NUM_LODS && lodIndex < (int)lodEntries.size(); lodIndex++)
+				{
+					if (lodEntries[lodIndex] < 0 || lodEntries[lodIndex] > MAX_LOD)
+					{
+						lodTableSet[assetIndex] = false;
+
+						OutputGP4PPDebugString("LOD Table for " + assetNames[assetIndex] + ": invalid entry " + to_string(lodEntries[lodIndex]) + " (0-" + to_string(MAX_LOD) + "), GP4's kept");
+					}
+				}
+
+				if (lodTableSet[assetIndex])
+				{
 					messageBuilder.str(string());
-
 					messageBuilder << "LOD Table for " + assetNames[assetIndex] + ": ";
 
-					for (unsigned int lodIndex = 0; lodIndex < lodEntries.size(); lodIndex++)
+					for (int lodIndex = 0; lodIndex < NUM_LODS; lodIndex++)
 					{
-						if (lodIndex > 0)
-							messageBuilder << ", ";
+						lodTable[assetIndex][lodIndex] = lodIndex < (int)lodEntries.size() ? lodEntries[lodIndex] : 0;
 
-						messageBuilder << lodEntries[lodIndex];
+						messageBuilder << (lodIndex > 0 ? ", " : "") << lodTable[assetIndex][lodIndex];
 					}
 
+					if (lodEntries.size() > NUM_LODS)
+						messageBuilder << " (only the first " << NUM_LODS << " used)";
+
 					OutputGP4PPDebugString(messageBuilder.str());
-				}
 
-				//Fill with 0s if vector is too short
-				while (lodEntries.size() < 5)
+					//Calculate LODs per Mesh: LOD 0, then each following non-zero entry
+					for (numLods[assetIndex] = 1; numLods[assetIndex] < NUM_LODS && lodTable[assetIndex][numLods[assetIndex]] > 0; numLods[assetIndex]++);
+
+					OutputGP4PPDebugString("Number LODs for " + assetNames[assetIndex] + ": " + to_string(numLods[assetIndex]));
+				}
+				else if (lodEntries.empty())
 				{
-					lodEntries.push_back(0);
+					OutputGP4PPDebugString("LOD Table for " + assetNames[assetIndex] + ": GP4's");
 				}
-
-				//Calculate LODs per Mesh
-				int nLods;
-				for (nLods = 1; lodEntries[nLods] > 0 && nLods < 5; nLods++);
-
-				messageBuilder.str(string());
-
-				messageBuilder << "Number LODs for " << assetNames[assetIndex] << ": " << nLods;
-
-				OutputGP4PPDebugString(messageBuilder.str());
-
-				//Patch Number of LODs per Mesh
-				MemUtils::patchValue(lodsPerMeshAddress + assetIndex * sizeof(int), nLods);
-
-				//Patch LOD Table entries
-				DWORD tableEntryAddress = lodTableAddress + (assetIndex * sizeof(int) * lodEntries.size());
-
-				MemUtils::patchAddress((LPVOID)tableEntryAddress, MemUtils::toBytes(lodEntries[0]), sizeof(int) * lodEntries.size());
 			}
 
 			//Check if AutoName
@@ -1029,7 +733,7 @@ namespace Assets
 	{
 
 		//fill track tables if necessary
-		for (int assetIndex = 0; assetIndex < 8; assetIndex++)
+		for (int assetIndex = 0; assetIndex < NUM_ASSETS; assetIndex++)
 		{
 			if (tracks[assetIndex].empty())
 			{
@@ -1044,31 +748,103 @@ namespace Assets
 			}
 		}
 
-		//Set function pointers
-		AssetFileExistsFunc = (AssetFileExistsType)GP4MemLib::MemUtils::addressToPtr<void*>(AssetFileExists);
+		// GP4's car mesh tables: only the types the settings change
+		bool tablesNeeded = false;
+		for (int meshType = 0; meshType < NUM_MESH_TYPES; meshType++)
+			tablesNeeded = tablesNeeded || lodTableSet[meshType] || (meshType < NUM_SHARED_MESH_TYPES && individualMeshesEnabled[meshType]);
 
-		//Re-route for cockpit mirrors 
-		MemUtils::rerouteFunction(cockpitMirrorsSingleStartAddress, PtrToUlong(checkNullPointerSingleCockpitMirrors), VAR_NAME(checkNullPointerSingleCockpitMirrors));
+		bool tablesApplied = false;
 
-		//Re-route for cockpit mirrors per car
-		MemUtils::rerouteFunction(cockpitMirrorsPerCarStartAddress, PtrToUlong(applyCockpitMirrorsPerCar), VAR_NAME(applyCockpitMirrorsPerCar));
+		if (tablesNeeded)
+		{
+			tablesApplied = MemUtils::bytesMatch(singleMeshRead, singleMeshReadBytes)
+				&& MemUtils::bytesMatch(numLodsRead, numLodsReadBytes)
+				&& MemUtils::bytesMatch(lodTableRead, lodTableReadBytes);
 
-		//Re-route for generic meshes
-		MemUtils::rerouteFunction(genericMeshStartAddress, PtrToUlong(genericMeshFunc), VAR_NAME(genericMeshFunc));
+			if (tablesApplied)
+			{
+				for (int meshType = 0; meshType < NUM_MESH_TYPES; meshType++)
+				{
+					if (meshType < NUM_SHARED_MESH_TYPES && individualMeshesEnabled[meshType])
+						MemUtils::patchValue(b_LoadSingleMeshForAllCars + meshType, false);
 
-		//Re-route for individual meshes
-		MemUtils::rerouteFunction(individualMeshStartAddress, PtrToUlong(individualMeshFunc), VAR_NAME(individualMeshFunc));
+					if (lodTableSet[meshType])
+					{
+						MemUtils::patchValue(arr_NLodsPerMeshType + meshType * sizeof(DWORD), numLods[meshType]);
+						MemUtils::patchValue(arr_LodsPerMeshType + meshType * NUM_LODS * sizeof(DWORD), lodTable[meshType]);
+					}
+				}
+			}
 
-		//Re-route for cockpit textures
-		MemUtils::rerouteFunction(cockpitTextureSartAddress, PtrToUlong(cockpitTextureFunc), VAR_NAME(cockpitTextureFunc));
+			OutputGP4PPDebugString("Car Mesh Tables patch : " + string(tablesApplied ? "Applied" : "Not applied"));
+		}
 
-		//Re-route for helmet texture 1
-		MemUtils::rerouteFunction(helmetTexture1StartAddress, PtrToUlong(helmetTexture1Func), VAR_NAME(helmetTexture1Func));
+		// Cockpit mirrors: only with individual cockpits, where GP4 has no shared cockpit
+		if (individualMeshesEnabled[COCKPITS] && tablesApplied)
+		{
+			bool mirrorCode = MemUtils::bytesMatch(genericCockpitMirror, genericCockpitMirrorBytes)
+				&& MemUtils::isCallTo(carMeshLoad, LoadCarRelatedMesh)
+				&& MemUtils::bytesMatch(carMeshLoadJmp, carMeshLoadJmpBytes);
 
-		//Re-route for helmet texture 2
-		MemUtils::rerouteFunction(helmetTexture2StartAddress, PtrToUlong(helmetTexture2Func), VAR_NAME(helmetTexture2Func));
+			if (mirrorCode)
+			{
+				MemUtils::rerouteFunction(genericCockpitMirror, PtrToUlong(genericCockpitMirrorHook), 6, VAR_NAME(genericCockpitMirrorHook));
+				MemUtils::rerouteFunction(carMeshLoad, PtrToUlong(carMeshLoadHook), VAR_NAME(carMeshLoadHook));
+			}
 
-		//Re-route for collision mesh
-		MemUtils::rerouteFunction(collisionMeshStartAddress, PtrToUlong(collisionMeshFunc), VAR_NAME(collisionMeshFunc));
+			OutputGP4PPDebugString("Cockpit Mirrors patch : " + string(mirrorCode ? "Applied" : "Not applied"));
+		}
+
+		// Mesh file names: only for the types whose name isn't GP4's
+		bool genericNames = false, individualNames = false;
+		for (int meshType = 0; meshType <= CARS; meshType++)
+		{
+			bool custom = fileNames[meshType] != defaultFileNames[meshType];
+			genericNames = genericNames || (custom && meshType < NUM_SHARED_MESH_TYPES);
+			individualNames = individualNames || custom;
+		}
+
+		if (genericNames)
+		{
+			bool nameCall = MemUtils::isCallTo(genericMeshName, GP4Sprintf);
+			if (nameCall)
+				MemUtils::injectFunctionCall(genericMeshName, PtrToUlong(genericMeshFileNameHook), VAR_NAME(genericMeshFileNameHook));
+			OutputGP4PPDebugString("Generic Mesh File Names patch : " + string(nameCall ? "Applied" : "Not applied"));
+		}
+
+		if (individualNames)
+		{
+			bool nameCall = MemUtils::isCallTo(individualMeshName, GP4Sprintf);
+			if (nameCall)
+				MemUtils::injectFunctionCall(individualMeshName, PtrToUlong(individualMeshFileNameHook), VAR_NAME(individualMeshFileNameHook));
+			OutputGP4PPDebugString("Individual Mesh File Names patch : " + string(nameCall ? "Applied" : "Not applied"));
+		}
+
+		// Texture file names: only those that aren't GP4's
+		struct NameHook { DWORD site; DWORD hook; int asset; const char* name; };
+		const NameHook textureNames[] = {
+			{ cockpitTextureName, PtrToUlong(cockpitTextureFileNameHook), COCKPIT_TEX, "Cockpit Texture" },
+			{ helmetTexture1Name, PtrToUlong(helmetTexture1FileNameHook), HELMET_1, "Helmet Texture 1" },
+			{ helmetTexture2Name, PtrToUlong(helmetTexture2FileNameHook), HELMET_2, "Helmet Texture 2" } };
+
+		for (const NameHook& name : textureNames)
+		{
+			if (fileNames[name.asset] == defaultFileNames[name.asset])
+				continue;
+
+			bool nameCall = MemUtils::isCallTo(name.site, GP4Sprintf);
+			if (nameCall)
+				MemUtils::injectFunctionCall(name.site, name.hook, string(name.name) + " name");
+			OutputGP4PPDebugString(string(name.name) + " File Name patch : " + (nameCall ? "Applied" : "Not applied"));
+		}
+
+		// Collision mesh file name: only if it isn't GP4's
+		if (fileNames[COLLISION_MESH] != defaultFileNames[COLLISION_MESH])
+		{
+			bool namePush = MemUtils::bytesMatch(collisionMeshName, collisionMeshNameBytes);
+			if (namePush)
+				MemUtils::rerouteFunction(collisionMeshName, PtrToUlong(collisionMeshFileNameHook), VAR_NAME(collisionMeshFileNameHook));
+			OutputGP4PPDebugString("Collision Mesh File Name patch : " + string(namePush ? "Applied" : "Not applied"));
+		}
 	};
 };

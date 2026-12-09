@@ -20,18 +20,28 @@ using namespace GP4PP;
 DWORD WINAPI MainThread(LPVOID param)
 {
 
-	//Get the DLL path and use it to load the ini file
+	//Get the DLL path (whatever its file name) and use it to load the ini file
 	char currentPath[MAX_PATH];
-	HMODULE dllHandle = GetModuleHandleA("GP4PP.dll");
-	GetModuleFileNameA(dllHandle, currentPath, MAX_PATH);
-	size_t pos = string(currentPath).find_last_of("\\/");
-	string basePath = string(currentPath).substr(0, pos) + "\\";
-	string iniFilePath = basePath + "GP4PP.ini";
+	DWORD length = GetModuleFileNameA((HMODULE)param, currentPath, MAX_PATH);
 
 	IniFile iniSettings;
+	string basePath;
+	bool iniLoaded = false;
+
+	if (length == 0 || length >= MAX_PATH)
+	{
+		OutputGP4PPDebugString("Failed to get the GP4++ folder");
+	}
+	else
+	{
+		string path(currentPath, length);
+		basePath = path.substr(0, path.find_last_of("\\/") + 1);
+
+		iniLoaded = iniSettings.load(basePath + "GP4PP.ini");
+	}
 
 	// Load settings from ini file
-	if (iniSettings.load(iniFilePath))
+	if (iniLoaded)
 	{
 		// Load Pitcrew Settings
 		Pitcrew::LoadSettings(iniSettings);
@@ -100,11 +110,21 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 	switch (ul_reason_for_call)
 	{
 	case DLL_PROCESS_ATTACH:
+	{
 		OutputGP4PPDebugString("Attaching to process");
-		CreateThread(NULL, 0, MainThread, NULL, 0, NULL);
+
+		// No thread attach / detach notifications: GP4++ doesn't use them
+		DisableThreadLibraryCalls(hModule);
+
+		HANDLE thread = CreateThread(NULL, 0, MainThread, hModule, 0, NULL);
+
+		if (thread)
+			CloseHandle(thread);
+		else
+			OutputGP4PPDebugString("Failed to start, no patches applied");
+
 		break;
-	case DLL_THREAD_ATTACH:
-	case DLL_THREAD_DETACH:
+	}
 	case DLL_PROCESS_DETACH:
 		OutputGP4PPDebugString("Detaching from process");
 		break;
