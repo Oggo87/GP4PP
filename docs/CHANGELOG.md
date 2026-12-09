@@ -8,6 +8,7 @@
     * The 3D external steering wheels now show the difficulty LED and the opposition spread
     * Moved `UseCockpitMesh` and `CockpitMeshScale` from `[ExternalSteeringWheels]` to the new `[ExternalCockpits]` section, as `UseCockpitWheel` and `WheelScale`. The old names are still read when the new ones are not set. See [Steering Wheels Settings](Steering-Wheels-Settings.md#ExternalCockpits) for more details
     * Replaced `StWheelAdvancedCarShader` in `[Settings]` with `AdvancedCarShader` in `[CockpitSteeringWheels]`: the advanced car shader is now applied to the unlit objects of the steering wheel only, keeping lights, displays and the LCD on GP4's cockpit shader. The old setting is ignored. See [Steering Wheels Settings](Steering-Wheels-Settings.md#AdvancedCarShader) for more details
+    * Added option to fix visors (cockpit windshield, helmet visors, cockpit visor) disappearing at some track positions. See [General Settings](General-Settings.md#Fix-Visor-Shader) for more details
     * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
 
 * 2.3.1

@@ -4,6 +4,8 @@
 #include "../Utils/CGP4Glass.h"
 #include "../Utils/GP4Mesh.h"
 #include "../Utils/GP4Cars.h"
+#include "../Utils/GP4Device.h"
+#include "../Utils/D3DTypes.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include "../IniLib/IniLib.h"
 
@@ -16,6 +18,7 @@ namespace CockpitVisor
 {
 	// Settings variables
 	bool cockpitVisor = false;
+	bool fixVisorShader = false;
 
 	//Target Addresses
 	DWORD cockpitVisorStartAddress = 0x004858f9;
@@ -41,6 +44,10 @@ namespace CockpitVisor
 	//Original code at the hooks
 	BYTE cockpitVisorJumpBytes[] = { 0xe9, 0xa0, 0x0f, 0x00, 0x00 };	// after the second call: jmp 0x00488a0b
 	BYTE zCockpitVisorBytes[] = { 0xc7, 0x40, 0x04, 0x9a, 0x99, 0x99, 0x3e, 0xc7, 0x00, 0x80, 0x80, 0x80, 0x00 };	// mov [eax+4], 0.3 - mov [eax], 0x808080
+
+	// CGP4VisorShader::Render, pass 0: push 0 - push 0x2f (D3DRS_ZBIAS) - call QueueRenderState
+	DWORD visorPass0ZBiasCall = 0x0046935d;
+	BYTE visorPass0ZBiasArgs[] = { 0x6a, 0x00, 0x6a, 0x2f };	// at 0x00469359
 
 	//Function Addresses
 	DWORD SetMirrorShaderParameters = 0x00485080;
@@ -120,6 +127,15 @@ namespace CockpitVisor
 		SetCockpitVisorShaderParameters();
 	}
 
+	// CGP4VisorShader's pass 0: GP4's ZBIAS 0, then the alpha test off. The shader never sets the alpha test, and its alpha
+	// is the constant tint alpha, so an alpha test left on by the objects drawn before can reject the whole visor
+	static int __fastcall visorPass0RenderStates(BYTE* device, void* /*edx*/, DWORD state, DWORD value)
+	{
+		DeviceQueueRenderStateFunc(device, state, value);
+
+		return DeviceQueueRenderStateFunc(device, D3DRS_ALPHATESTENABLE, FALSE);
+	}
+
 	__declspec(naked) void cockpitVisorFunc()
 	{
 		//the cockpit mesh
@@ -185,6 +201,15 @@ namespace CockpitVisor
 		string iniFileName = "VisorColours.ini";
 		IniFile iniVisorSettings;
 		int numCars = readNumCars();
+
+		// Fix Visor Shader
+		try
+		{
+			fixVisorShader = iniSettings["Settings"]["FixVisorShader"].getAs<bool>();
+		}
+		catch (exception ex) {}
+
+		OutputGP4PPDebugString("Fix Visor Shader : " + string(fixVisorShader ? "Enabled" : "Disabled"));
 
 		// Cockpit Visor
 		try
@@ -337,6 +362,20 @@ namespace CockpitVisor
 			}
 
 			OutputGP4PPDebugString("Cockpit Visor patch : " + string(visorCalls ? "Applied" : "Not applied"));
+		}
+
+		// Visor shader: the alpha test off in its pass 0 (z_cockpit_visor, helmet visors, the cockpit's Visor object)
+		if (fixVisorShader)
+		{
+			bool visorZBiasCall = MemUtils::bytesMatch(visorPass0ZBiasCall - sizeof(visorPass0ZBiasArgs), visorPass0ZBiasArgs)
+				&& MemUtils::isCallTo(visorPass0ZBiasCall, DeviceQueueRenderState);
+
+			if (visorZBiasCall)
+			{
+				MemUtils::injectFunctionCall(visorPass0ZBiasCall, PtrToUlong(visorPass0RenderStates), VAR_NAME(visorPass0RenderStates));
+			}
+
+			OutputGP4PPDebugString("Fix Visor Shader patch : " + string(visorZBiasCall ? "Applied" : "Not applied"));
 		}
 
 		// Z visor: nothing loaded without GP4PP.ini, GP4's own code then sets its 0x808080 and 0.3

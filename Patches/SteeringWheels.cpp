@@ -7,6 +7,7 @@
 #include "../Utils/GP4Mesh.h"
 #include "../Utils/GP4Cars.h"
 #include "../Utils/GP4Files.h"
+#include "../Utils/GP4Device.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include "../IniLib/IniLib.h"
 #include <algorithm>
@@ -258,9 +259,6 @@ namespace SteeringWheels
 	DWORD SetTextureBasePath = 0x0044f4f0;
 	DWORD RestoreTextureBasePath = 0x0044f5e0;
 	DWORD CockpitSetMeshTransforms = 0x0046fdc0;
-	DWORD DeviceGetRenderState = 0x0044d3b0;
-	DWORD DeviceQueueRenderState = 0x0044d290;
-	DWORD DeviceQueueTextureStageState = 0x0044d310;
 	DWORD CockpitDrawMeshes = 0x0046ff30;
 
 	// Track shadows on the advanced car shader objects of the steering wheels
@@ -294,9 +292,6 @@ namespace SteeringWheels
 	typedef void(__thiscall* SetTextureBasePathType)(BYTE*, const char*);
 	typedef void(__thiscall* RestoreTextureBasePathType)(BYTE*);
 	typedef void(__thiscall* CockpitSetMeshTransformsType)(BYTE*, BYTE*, BYTE*);
-	typedef int(__thiscall* DeviceGetRenderStateType)(BYTE*, DWORD, DWORD*);
-	typedef int(__thiscall* DeviceQueueRenderStateType)(BYTE*, DWORD, DWORD);
-	typedef int(__thiscall* DeviceQueueTextureStageStateType)(BYTE*, DWORD, DWORD, DWORD);
 	typedef void(__thiscall* CockpitDrawMeshesType)(BYTE*, int);
 
 	// Function Pointers
@@ -322,9 +317,6 @@ namespace SteeringWheels
 	SetTextureBasePathType SetTextureBasePathFunc = (SetTextureBasePathType)SetTextureBasePath;
 	RestoreTextureBasePathType RestoreTextureBasePathFunc = (RestoreTextureBasePathType)RestoreTextureBasePath;
 	CockpitSetMeshTransformsType CockpitSetMeshTransformsFunc = (CockpitSetMeshTransformsType)CockpitSetMeshTransforms;
-	DeviceGetRenderStateType DeviceGetRenderStateFunc = (DeviceGetRenderStateType)DeviceGetRenderState;
-	DeviceQueueRenderStateType DeviceQueueRenderStateFunc = (DeviceQueueRenderStateType)DeviceQueueRenderState;
-	DeviceQueueTextureStageStateType DeviceQueueTextureStageStateFunc = (DeviceQueueTextureStageStateType)DeviceQueueTextureStageState;
 	CockpitDrawMeshesType CockpitDrawMeshesFunc = (CockpitDrawMeshesType)CockpitDrawMeshes;
 
 	// Structure offsets

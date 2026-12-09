@@ -1,12 +1,13 @@
 # General Settings
 
-This section contains six entries:
+This section contains seven entries:
 
 * [Disable CD Check](#Disable-CD-Check)
 * [Fix 3D Wheels](#Fix-3D-Wheels)
 * [Fix Projected Shadows](#Fix-Projected-Shadows)
 * [Track Folders](#Track-Folders)
 * [Cockpit Visor](#Cockpit-Visor)
+* [Fix Visor Shader](#Fix-Visor-Shader)
 * [Show Opponents Fuel Laps](#Show-Opponents-Fuel-Laps)
 
 ```ini
@@ -17,6 +18,7 @@ Fix3DWheelsCockpitView = false
 FixProjectedShadows = false
 TrackFolders = false
 CockpitVisor = false
+FixVisorShader = false
 ShowOpponentsFuelLaps = false
 ```
 
@@ -82,6 +84,17 @@ ObjectName = Visor
 Individual = false
 Colour = 128, 128, 128, 0
 Transparency = 0.5
+```
+
+## Fix Visor Shader
+
+This setting fixes visors disappearing at some track positions: the in-car windshield (`z_cockpit_visor`), the helmet visors and the cockpit visor enabled with [Cockpit Visor](#Cockpit-Visor). GP4's visor shader never sets the alpha test, so it can inherit one left on by the objects drawn before it, which then rejects the whole visor. When enabled, the alpha test is switched off for the visor's base pass.
+
+Example - Fix Visor Shader enabled
+
+```ini
+[Settings]
+FixVisorShader = true
 ```
 
 ## Steering Wheel Advanced Car Shader
