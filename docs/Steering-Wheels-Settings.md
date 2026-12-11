@@ -185,7 +185,7 @@ It applies to the default steering wheel as well as to the per-team and per-car 
 
 The advanced car shader does not support alpha-blending, so if the steering wheel mesh uses any alpha-blending textures on its unlit objects (for example, for cutouts or holes in the mesh), those parts appear fully opaque when this setting is enabled. It is intended to be used with full 3D steering wheel meshes that do not rely on alpha-blending. See [Transparency](#Transparency).
 
-This setting supersedes `StWheelAdvancedCarShader` and `StWheelAdvancedCarShaderMainOnly` in `[Settings]`, which applied the advanced car shader to the whole steering wheel and are now ignored.
+This setting supersedes `StWheelAdvancedCarShader` in `[Settings]`, which applied the advanced car shader to the whole steering wheel and is now ignored.
 
 ## CockpitDashes
 

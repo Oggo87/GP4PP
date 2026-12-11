@@ -1,6 +1,6 @@
 # Pitcrew Settings
 
-This section contains entries to enable high resolution pitcrew meshes and per-team pitcrew meshes.
+This section contains entries to enable high resolution pitcrew meshes and per-team pitcrew meshes, and to improve how pitcrews and their props are drawn.
 
 ```ini
 [Pitcrews]
@@ -8,6 +8,9 @@ HiResMeshes = false
 IndividualTextures = false
 IndividualMeshes = false
 CustomD3DBufferSize = 0x400000
+AllCrews = false
+SceneAmbient = false
+PropTextureMipmaps = false
 ```
 ## Hi-Resolution Meshes
 
@@ -17,7 +20,9 @@ This setting allows to enable loading high resolution pitcrew meshes, overcoming
 
 This setting allows to enable per-driver textures (***for engineers only***).  The entry can be set to `true` / `false` or `1` / `0`.
 
-When enabled, the `animsetup.set` and `animsetupmonaco.set` files located in the `qualifying` folder of `anim.wad`, need to be modified to include 23 entries for the textures, one per driver, instead of the original one per team, plus the Marshall texture. Failure to do so will result in crashes or other issues.
+When enabled, the `animsetup.set` and `animsetupmonaco.set` files located in the `qualifying` folder of `anim.wad`, need to be modified to include 23 entries for the textures, one per driver, instead of the original one per team, plus the Marshall texture. If the file has fewer entries, GP4's per-team textures are used.
+
+The entries follow GP4's pitcrew slots: one per car (22) in the `qualifying` folder, one per team (11) in the `race` folder, independently of the number of cars.
 
 Example - Original vs Modified `animsetup.set` and `animsetupmonaco.set` for the `qualifying` folder
 
@@ -81,7 +86,9 @@ skins\Marshall.tga
 
 This setting allow to enable loading per-team pitcrew meshes. The entry can be set to `true` / `false` or `1` / `0`.
 
-When enabled, all `animsetup.set` and `animsetupmonaco.set` files, located in both the `qualifying` and `race` folders of `anim.wad`, need to be modified to include 12 entries for the meshes, one per team, instead of the original single entry for all teams, plus the Marshall mesh. Failure to do so will result in crashes or other issues.
+When enabled, all `animsetup.set` and `animsetupmonaco.set` files, located in both the `qualifying` and `race` folders of `anim.wad`, need to be modified to include 12 entries for the meshes, one per team, instead of the original single entry for all teams, plus the Marshall mesh. If the files have fewer entries, GP4's own meshes are used for the teams and the Marshall that are missing.
+
+The entries follow GP4's pitcrew slots: one per car (22) in the `qualifying` folder, one per team (11) in the `race` folder, independently of the number of cars.
 
 Example - Original vs Modified `animsetup.set` and `animsetupmonaco.set` for the `qualifying` folder
 
@@ -138,4 +145,16 @@ MarshallLo.mdb
 
 ## Custom D3D Buffer Size
 
-This setting allows to specify a custom size (in either decimal or hexadecimal format) for the Direct3D buffer used to load pitcrew meshes. By default, GP4 uses a 0x4000 (16384 bytes) buffer, which works fine for the original low-poly pitcrew meshes, but not enough for high resolution pitcrew meshes. Some instability issues may arise if the buffer size is too large, hence the default setting in `GP4PP.ini` is set to 0x400000 (4 megabytes), which should be enough for most high resolution pitcrew meshes. If `HiResMeshes` is set to `false`, this setting is ignored and GP4's default buffer size is used.
+This setting allows to specify a custom size (in either decimal or hexadecimal format) for the Direct3D buffer used to load pitcrew meshes. By default, GP4 uses a 0x4000 (16384 bytes) buffer, which works fine for the original low-poly pitcrew meshes, but not enough for high resolution pitcrew meshes. Some instability issues may arise if the buffer size is too large, hence the default setting in `GP4PP.ini` is set to 0x400000 (4 megabytes), which should be enough for most high resolution pitcrew meshes. Values below GP4's default of 0x4000 are raised to 0x4000. If `HiResMeshes` is set to `false`, this setting is ignored and GP4's default buffer size is used.
+
+## All Crews
+
+This setting allows to draw every pitcrew in the main view, all of them in high resolution and fully animated. At its highest detail setting, GP4 draws at most 11 pitcrews, only 3 of them in high resolution and 5 fully animated, so outside the race, where there is one pitcrew per car, half of the garages are empty. GP4's draw and high resolution distances for the selected detail level still apply, so far away pitcrews keep the low resolution meshes. Mirrors and video walls keep GP4's limits. As pitcrews are animated by the CPU, drawing all of them takes more CPU time. The entry can be set to `true` / `false` or `1` / `0`.
+
+## Scene Ambient
+
+This setting allows the pitcrews to follow the weather. GP4 lights them with a fixed ambient light, so they look as bright under heavy clouds or rain as in full sun. When enabled, their ambient light follows the scene's, as for the cars and the props: in full sun they look as in GP4, and they get darker with clouds, fog and rain. The entry can be set to `true` / `false` or `1` / `0`.
+
+## Prop Texture Mipmaps
+
+This setting allows to load the pit props textures (tyres, jacks, refuelling rig, lollipop, the marshal flags) with mipmaps, as GP4 does with all other textures, so they no longer shimmer in the distance. The entry can be set to `true` / `false` or `1` / `0`.

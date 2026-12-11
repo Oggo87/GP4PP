@@ -55,6 +55,12 @@ namespace General
 	BYTE opponentsFuelLapsJumpBytes[] = { 0x0f, 0x85, 0xa9, 0x00, 0x00, 0x00 };
 	DWORD opponentsFuelLapsTarget = 0x0051523d;
 
+	//_ftell_lk (GP4's CRT), its text-mode end of file branch: test byte ptr [edi + 0xd], 0x20 (_IOCTRLZ) - jmp 0x005dcd6b
+	DWORD ftellCtrlZTest = 0x005dcd31;
+	BYTE ftellCtrlZTestBytes[] = { 0xf6, 0x47, 0x0d, 0x20, 0xeb, 0x34 };
+	DWORD ftellCtrlZTestJumpBack = 0x005dcd6b;
+	DWORD wadFilePtr = 0x00a03a18;		// PTR_WadFile: the one FILE every file opened from a wad shares
+
 	//Tyre Tread Variables
 	D3DMATRIX *d3dMatrix_0xc0, *d3dMatrix_0xbc, *d3dMatrix_0xb8;
 
@@ -120,6 +126,26 @@ namespace General
 		_asm jmp wheelShaderSetMatrixJumpBackAddress //jump back into regular flow
 	}
 
+	//The wad's _IOCTRLZ is stale: set when a text read runs into a ^Z in another entry's bytes, and never cleared. With it,
+	//ftell at the end of the wad is one byte short, so a set file that is the wad's last entry resumes one byte early
+	//after its nested files (scripts, events) and fails to load
+	__declspec(naked) void wadFtellCtrlZ()
+	{
+		__asm
+		{
+			push eax
+			mov eax, wadFilePtr
+			cmp edi, dword ptr [eax]
+			pop eax
+			jne original
+			and byte ptr [edi + 0xd], 0xdf		//clear _IOCTRLZ on the wad's FILE
+
+		original:
+			test byte ptr [edi + 0xd], 0x20		//original instruction
+			jmp ftellCtrlZTestJumpBack
+		}
+	}
+
 	void LoadSettings(IniFile iniSettings)
 	{
 		// CD Check Disable
@@ -149,17 +175,10 @@ namespace General
 
 		OutputGP4PPDebugString("Rotate Treads in Cockpit View : " + string(fix3DWheelsCockpitView ? "Enabled" : "Disabled"));
 
-		// Superseded in 2.3.2 by [CockpitSteeringWheels] AdvancedCarShader, only read to say so
-		for (const char* oldKey : { "StWheelAdvancedCarShader", "StWheelAdvancedCarShaderMainOnly" })
+		// Superseded in 2.3.2 by [CockpitSteeringWheels] AdvancedCarShader, only checked to say so
+		if (iniSettings.hasKey("Settings", "StWheelAdvancedCarShader"))
 		{
-			try
-			{
-				if (iniSettings["Settings"][oldKey].getAs<bool>())
-				{
-					OutputGP4PPDebugString(string(oldKey) + " is no longer supported and is ignored, use [CockpitSteeringWheels] AdvancedCarShader instead");
-				}
-			}
-			catch (exception ex) {}
+			OutputGP4PPDebugString("StWheelAdvancedCarShader is no longer supported and is ignored, use [CockpitSteeringWheels] AdvancedCarShader instead");
 		}
   
 		// Show the opponents' fuel laps in a race
@@ -272,5 +291,15 @@ namespace General
 
 			OutputGP4PPDebugString("Show Opponents Fuel Laps patch : " + string(opponentsFuelLapsPatched ? "Applied" : "Not applied"));
 		}
+
+		// Wad file position fix, always: ftell at the end of a wad no longer comes back one byte short
+		bool ftellCode = MemUtils::bytesMatch(ftellCtrlZTest, ftellCtrlZTestBytes);
+
+		if (ftellCode)
+		{
+			MemUtils::rerouteFunction(ftellCtrlZTest, PtrToUlong(wadFtellCtrlZ), sizeof(ftellCtrlZTestBytes), VAR_NAME(wadFtellCtrlZ));
+		}
+
+		OutputGP4PPDebugString("Wad File Position Fix : " + string(ftellCode ? "Applied" : "Not applied"));
 	};
 };

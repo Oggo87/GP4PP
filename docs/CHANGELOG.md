@@ -9,6 +9,10 @@
     * Moved `UseCockpitMesh` and `CockpitMeshScale` from `[ExternalSteeringWheels]` to the new `[ExternalCockpits]` section, as `UseCockpitWheel` and `WheelScale`. The old names are still read when the new ones are not set. See [Steering Wheels Settings](Steering-Wheels-Settings.md#ExternalCockpits) for more details
     * Replaced `StWheelAdvancedCarShader` in `[Settings]` with `AdvancedCarShader` in `[CockpitSteeringWheels]`: the advanced car shader is now applied to the unlit objects of the steering wheel only, keeping lights, displays and the LCD on GP4's cockpit shader. The old setting is ignored. See [Steering Wheels Settings](Steering-Wheels-Settings.md#AdvancedCarShader) for more details
     * Added option to fix visors (cockpit windshield, helmet visors, cockpit visor) disappearing at some track positions. See [General Settings](General-Settings.md#Fix-Visor-Shader) for more details
+    * Fixed crashes with `IndividualTextures` or `IndividualMeshes` when the anim set files have fewer entries than expected: GP4's own textures and meshes are now used instead. Pitcrew buffer sizes below GP4's default are raised to it, and high-resolution pitcrews use the whole custom buffer. See [Pitcrew Settings](Pitcrew-Settings.md) for more details
+    * Added options to draw every pitcrew in high resolution and fully animated, to light pitcrews following the weather, and to load the pit props textures with mipmaps. See [Pitcrew Settings](Pitcrew-Settings.md#All-Crews) for more details
+    * Fixed crashes when the vertex buffer of the pitcrews or of the marshal flags cannot be locked, for example after switching away from GP4
+    * Fixed files read from the end of a WAD resuming one byte early after reading other files from the WAD, for example a pitcrew anim set file added or changed by a WAD tool failing to load and crashing the game
     * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
 
 * 2.3.1

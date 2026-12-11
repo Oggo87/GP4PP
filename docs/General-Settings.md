@@ -99,7 +99,7 @@ FixVisorShader = true
 
 ## Steering Wheel Advanced Car Shader
 
-The `StWheelAdvancedCarShader` and `StWheelAdvancedCarShaderMainOnly` settings were superseded in 2.3.2 by [AdvancedCarShader](Steering-Wheels-Settings.md#AdvancedCarShader) in `[CockpitSteeringWheels]`, which keeps the lit objects on GP4's cockpit shader and lets track shadows darken the steering wheel. The old settings are ignored.
+The `StWheelAdvancedCarShader` setting was superseded in 2.3.2 by [AdvancedCarShader](Steering-Wheels-Settings.md#AdvancedCarShader) in `[CockpitSteeringWheels]`, which keeps the lit objects on GP4's cockpit shader and lets track shadows darken the steering wheel. The old setting is ignored.
 
 ## Show Opponents Fuel Laps
 
