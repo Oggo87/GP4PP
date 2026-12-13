@@ -12,6 +12,7 @@
     * Fixed crashes with `IndividualTextures` or `IndividualMeshes` when the anim set files have fewer entries than expected: GP4's own textures and meshes are now used instead. Pitcrew buffer sizes below GP4's default are raised to it, and high-resolution pitcrews use the whole custom buffer. See [Pitcrew Settings](Pitcrew-Settings.md) for more details
     * Added options to draw every pitcrew in high resolution and fully animated, to light pitcrews following the weather, and to load the pit props textures with mipmaps. See [Pitcrew Settings](Pitcrew-Settings.md#All-Crews) for more details
     * Fixed crashes when the vertex buffer of the pitcrews or of the marshal flags cannot be locked, for example after switching away from GP4
+    * Added option to animate any number of track textures, with any number of frames, on any track object, from `atx_<name><number>.tex` files in the track folder, with optional per-animation frame rates in the track's `TrackAnimations.ini`. See [General Settings](General-Settings.md#Track-Animations) for more details
     * Fixed files read from the end of a WAD resuming one byte early after reading other files from the WAD, for example a pitcrew anim set file added or changed by a WAD tool failing to load and crashing the game
     * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
 

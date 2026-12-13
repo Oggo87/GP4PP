@@ -186,6 +186,7 @@
     <ClCompile Include="Patches\Pitcrew.cpp" />
     <ClCompile Include="Patches\RearLight.cpp" />
     <ClCompile Include="Patches\SteeringWheels.cpp" />
+    <ClCompile Include="Patches\TrackAnimations.cpp" />
     <ClCompile Include="Utils\Tweaker.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -197,6 +198,7 @@
     <ClInclude Include="Patches\Pitcrew.h" />
     <ClInclude Include="Patches\RearLight.h" />
     <ClInclude Include="Patches\SteeringWheels.h" />
+    <ClInclude Include="Patches\TrackAnimations.h" />
     <ClInclude Include="Utils\BGRA.h" />
     <ClInclude Include="Utils\CarDynamicData.h" />
     <ClInclude Include="Utils\CarDynamicDataFlags.h" />
