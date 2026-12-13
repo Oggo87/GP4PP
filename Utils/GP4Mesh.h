@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "D3DTypes.h"
+#include "GP4Device.h"
 #include "../GP4MemLib/GP4MemLib.h"
 
 // CGP4Mesh layout, functions and object helpers, shared by the patches (names as in Ghidra)
@@ -13,11 +14,15 @@ namespace GP4PP
 {
 	// CGP4Mesh
 	const DWORD MESH_DRAW = 0x10;					// vtable offset of Draw
+	const DWORD MESH_VERSION = 0x14;				// MVersion_0x14, the mesh file's version
 	const DWORD MESH_FILE_NAME = 0xa0;				// fileName_0xa0, char[128]
+	const DWORD MESH_DEVICE = 0x1ac;				// cgp4Device_0x1ac
 	const DWORD MESH_NUM_OBJECTS = 0x1b0;			// numObjects_0x1b0
 	const DWORD MESH_OBJECTS = 0x1b4;				// arrMeshObjects_0x1b4, MESH_OBJECT_SIZE per object
 	const DWORD MESH_USE_PARENT_MATRIX = 0x1f8;		// useParentMatrix?_0x1f8, byte: every object uses the parent object's matrix (SetMatrix?, UpdateMatrices?, GetWorldBoundingSphere?)
 	const DWORD MESH_PARENT_OBJECT = 0x1fc;			// parentObjectIndex_0x1fc
+	const DWORD MESH_NUM_TEXTURES = 0x208;			// numTextures_0x208, entries of MESH_TEXTURE_INDICES
+	const DWORD MESH_TEXTURE_INDICES = 0x20c;		// arrTextureIndices_0x20c, int*: the texture index of each mesh texture slot (SetTextureSlot?)
 	const DWORD MESH_MATRICES_DIRTY = 0x294;		// matricesDirty_0x294, byte: set by SetMatrix?, UpdateMatrices? rebuilds the object matrices and clears it
 	const DWORD MAX_MESH_OBJECTS = 0x10000;			// sanity limit before walking a mesh's objects
 
@@ -105,6 +110,14 @@ namespace GP4PP
 	{
 		MeshDrawType draw = *reinterpret_cast<MeshDrawType*>(GP4MemLib::MemUtils::field<BYTE*>(mesh, 0) + MESH_DRAW);
 		draw(mesh, objectIndex, matrix, flag);
+	}
+
+	// The texture manager (CGP4Manager) of a mesh's device, NULL when there is none
+	inline BYTE* meshTextureManager(BYTE* mesh)
+	{
+		BYTE* device = mesh != NULL ? GP4MemLib::MemUtils::field<BYTE*>(mesh, MESH_DEVICE) : NULL;
+
+		return device != NULL ? GP4MemLib::MemUtils::field<BYTE*>(device, DEVICE_MANAGER) : NULL;
 	}
 
 	inline void hideAllObjects(BYTE* mesh)

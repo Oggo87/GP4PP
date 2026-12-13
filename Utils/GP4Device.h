@@ -4,6 +4,9 @@
 
 namespace GP4PP
 {
+	// CGP4Device
+	const DWORD DEVICE_MANAGER = 0x4;				// cgp4manager_0x4, the texture manager (CGP4Manager)
+
 	// CGP4Device's render state functions, __thiscall
 	typedef int(__thiscall* DeviceGetRenderStateType)(BYTE*, DWORD, DWORD*);
 	typedef int(__thiscall* DeviceQueueRenderStateType)(BYTE*, DWORD, DWORD);

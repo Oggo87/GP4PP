@@ -2,6 +2,8 @@
 #include "../Utils/Helpers.h"
 #include "../Utils/GP4Files.h"
 #include "../Utils/GP4Mesh.h"
+#include "../Utils/GP4Session.h"
+#include "../Utils/GP4Textures.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include "../IniLib/IniLib.h"
 #include <windows.h>
@@ -32,43 +34,7 @@ namespace TrackAnimations
 	const DWORD FlagManagerUpdateFlags = 0x0046ded0;	// UpdateFlags?
 	const DWORD FlagManagerDtor = 0x0046de50;		// ~CGP4FlagManager
 	const DWORD FLAG_MANAGER_LOADED = 0x51;			// loaded_0x51, GP4's manager does nothing while it is 0
-
-	// Vars and Data Addresses
-	const DWORD g_sessionType = 0x007c2ea9;			// byte
-	const DWORD g_trackFolderPrefix = 0x00a539c4;	// char[]
-	const DWORD arr_TrackWadNames = 0x00645720;		// char[0x18] per track
-	const DWORD TRACK_WAD_NAME_SIZE = 0x18;
-	const DWORD s_trackFolderFormat = 0x00640ae4;	// "maps\%s%s\"
-	const BYTE SESSION_UNLIMITED_PRACTICE = 0;
-	const BYTE SESSION_FREE_PRACTICE_1 = 1;
-	const BYTE SESSION_FREE_PRACTICE_2 = 3;
-
-	// CGP4Mesh, CGP4Device, CGP4Manager, CGP4Texture fields
-	const DWORD MESH_VERSION = 0x14;				// MVersion_0x14, GP4's flag manager needs above 6
-	const int MIN_MESH_VERSION = 6;
-	const DWORD MESH_DEVICE = 0x1ac;				// cgp4Device_0x1ac
-	const DWORD MESH_NUM_TEXTURES = 0x208;			// numTextures_0x208
-	const DWORD MESH_TEXTURE_INDICES = 0x20c;		// arrTextureIndices_0x20c, int*: one texture index per mesh texture slot
-	const DWORD DEVICE_MANAGER = 0x4;				// cgp4manager_0x4
-	const DWORD MANAGER_TEXTURES = 0x24;			// cgp4TextureArray_0x24
-	const DWORD TEXTURE_SIZE = 0x4c;
-	const DWORD TEXTURE_FILE_NAME = 0x4;			// fileName_0x4, full path, NULL without a file
-	const DWORD TEXTURE_FLAG_SHARED = 2;			// GetTextureIndex: reuse a loaded texture with the same path
-	const DWORD D3DFMT_DEFAULT = 0x7fffffff;		// GetTextureIndex: the manager's default (depth) format
-
-	// GP4's functions
-	typedef int(__thiscall* GetTextureIndexType)(BYTE*, const char*, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
-	typedef void(__thiscall* ReleaseTextureType)(BYTE*, int);
-	typedef void(__thiscall* TextureBasePathType)(BYTE*);
-	typedef void(__thiscall* SetTextureBasePathType)(BYTE*, const char*);
-	typedef int(__cdecl* GP4RandType)();
-	const GetTextureIndexType GetTextureIndexFunc = (GetTextureIndexType)0x00450710;
-	const ReleaseTextureType ReleaseTextureFunc = (ReleaseTextureType)0x00451220;
-	const TextureBasePathType BackupTextureBasePathFunc = (TextureBasePathType)0x0044f5c0;
-	const TextureBasePathType RestoreTextureBasePathFunc = (TextureBasePathType)0x0044f5e0;
-	const SetTextureBasePathType SetTextureBasePathFunc = (SetTextureBasePathType)0x0044f4f0;
-	const GP4RandType GP4RandFunc = (GP4RandType)0x005db0e7;
-	const int GP4_RAND_MAX = 0x7fff;
+	const int MIN_MESH_VERSION = 6;					// GP4's flag manager needs a track mesh version above 6
 
 	// Track files and frame rates
 	const char* ANIMATION_FILES = "atx*.tex";
@@ -275,7 +241,7 @@ namespace TrackAnimations
 	// GP4's rule, unchanged: objects named *flag* are hidden in unlimited practice, FP1 and FP2 (but big_agip), shown otherwise
 	void showFlagObjects(BYTE* mesh)
 	{
-		BYTE session = MemUtils::addressToValue<BYTE>(g_sessionType);
+		BYTE session = currentSession();
 		bool practice = session == SESSION_UNLIMITED_PRACTICE || session == SESSION_FREE_PRACTICE_1 || session == SESSION_FREE_PRACTICE_2;
 		DWORD numObjects = MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS);
 
@@ -297,26 +263,6 @@ namespace TrackAnimations
 		}
 	}
 
-	// File name of a texture, after the last '\', NULL when it has none
-	const char* textureFileName(int textureIndex)
-	{
-		if (textureIndex == -1)
-		{
-			return NULL;
-		}
-
-		const char* path = MemUtils::field<const char*>(MemUtils::field<BYTE*>(textureManager, MANAGER_TEXTURES) + textureIndex * TEXTURE_SIZE, TEXTURE_FILE_NAME);
-
-		if (path == NULL)
-		{
-			return NULL;
-		}
-
-		const char* fileName = strrchr(path, '\\');
-
-		return fileName != NULL ? fileName + 1 : path;
-	}
-
 	// Mesh texture slots showing any frame of an animation, whatever the object
 	vector<SlotMatch> matchSlots()
 	{
@@ -336,7 +282,7 @@ namespace TrackAnimations
 
 		for (int slot = 0; textureIndices != NULL && slot < numSlots; slot++)
 		{
-			const char* fileName = textureFileName(textureIndices[slot]);
+			const char* fileName = textureFileName(textureManager, textureIndices[slot]);
 
 			if (fileName == NULL)
 			{
@@ -365,7 +311,15 @@ namespace TrackAnimations
 
 			for (size_t frame = 0; frame < animation.frameFiles.size(); frame++)
 			{
-				animation.textures.push_back(animation.used ? GetTextureIndexFunc(textureManager, animation.frameFiles[frame].c_str(), TEXTURE_FLAG_SHARED, D3DFMT_DEFAULT, D3DFMT_DEFAULT, 0, 0, 0) : -1);
+				int textureIndex = animation.used ? GetTextureIndexFunc(textureManager, animation.frameFiles[frame].c_str(), TEXTURE_FLAG_SHARED, D3DFMT_DEFAULT, D3DFMT_DEFAULT, 0, 0, 0) : -1;
+
+				// Kept either way, as GP4 does: the slot is reserved and released at the end
+				if (animation.used && !textureLoaded(textureManager, textureIndex))
+				{
+					OutputGP4PPDebugString("Track Animations : " + animation.frameFiles[frame] + " failed to load");
+				}
+
+				animation.textures.push_back(textureIndex);
 			}
 		}
 	}
@@ -427,24 +381,22 @@ namespace TrackAnimations
 		MemUtils::field<bool>(gp4FlagManager, FLAG_MANAGER_LOADED) = false;
 		releaseAnimations();
 
-		if (mesh == NULL || MemUtils::field<int>(mesh, MESH_VERSION) <= MIN_MESH_VERSION)
+		if (mesh == NULL || MemUtils::field<int>(mesh, MESH_VERSION) <= MIN_MESH_VERSION || meshTextureManager(mesh) == NULL)
 		{
 			return gp4FlagManager;
 		}
 
 		trackMesh = mesh;
-		textureManager = MemUtils::field<BYTE*>(MemUtils::field<BYTE*>(mesh, MESH_DEVICE), DEVICE_MANAGER);
+		textureManager = meshTextureManager(mesh);
 
 		// As GP4: texture base path and current directory on maps\<prefix><track>\ while the files are read
-		char trackFolder[MAX_PATH];
+		string folder = trackFolder();
 		char savedCurrentDir[MAX_PATH];
-		int trackIndex = MemUtils::addressToValue<int>(g_selectedTrackIndex);
-		GP4SprintfFunc(trackFolder, (const char*)s_trackFolderFormat, (const char*)g_trackFolderPrefix, (const char*)(arr_TrackWadNames + trackIndex * TRACK_WAD_NAME_SIZE));
 
 		GetCurrentDirectoryA(MAX_PATH, savedCurrentDir);
 		BackupTextureBasePathFunc(textureManager);
-		SetTextureBasePathFunc(textureManager, trackFolder);
-		SetCurrentDirectoryA(trackFolder);
+		SetTextureBasePathFunc(textureManager, folder.c_str());
+		SetCurrentDirectoryA(folder.c_str());
 
 		bool hasAnimationFiles = findAnimations();
 		vector<SlotMatch> matches;

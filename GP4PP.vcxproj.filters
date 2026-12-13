@@ -131,6 +131,12 @@
     <ClInclude Include="Utils\GP4Mesh.h">
       <Filter>Utils</Filter>
     </ClInclude>
+    <ClInclude Include="Utils\GP4Session.h">
+      <Filter>Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\GP4Textures.h">
+      <Filter>Utils</Filter>
+    </ClInclude>
     <ClInclude Include="Utils\CGP4Glass.h">
       <Filter>Utils</Filter>
     </ClInclude>

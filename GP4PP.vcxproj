@@ -208,6 +208,8 @@
     <ClInclude Include="Utils\GP4Device.h" />
     <ClInclude Include="Utils\GP4Files.h" />
     <ClInclude Include="Utils\GP4Mesh.h" />
+    <ClInclude Include="Utils\GP4Session.h" />
+    <ClInclude Include="Utils\GP4Textures.h" />
     <ClInclude Include="Utils\Helpers.h" />
     <ClInclude Include="Utils\PitLimiter.h" />
     <ClInclude Include="Utils\Tweaker.h" />
