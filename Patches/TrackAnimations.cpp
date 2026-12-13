@@ -6,8 +6,6 @@
 #include "../IniLib/IniLib.h"
 #include <windows.h>
 #include <mmsystem.h>
-#include <ctype.h>
-#include <stdio.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -114,20 +112,10 @@ namespace TrackAnimations
 	vector<AnimatedSlot> animatedSlots;
 	DWORD lastTimeMs = 0;
 
-	string lowerCase(string text)
-	{
-		for (size_t i = 0; i < text.size(); i++)
-		{
-			text[i] = (char)tolower((unsigned char)text[i]);
-		}
-
-		return text;
-	}
-
 	// atx_<name><number>.tex: the animation is everything before the trailing number (without a trailing '_'), the frame its number
 	bool splitFrameName(const string& fileName, string& animationName, unsigned long& frameNumber)
 	{
-		string name = lowerCase(fileName);
+		string name = toLowerCase(fileName);
 
 		if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".tex") != 0)
 		{
@@ -177,7 +165,7 @@ namespace TrackAnimations
 
 			if ((findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && splitFrameName(findData.cFileName, animationName, frameNumber))
 			{
-				if (!found[animationName].insert(make_pair(frameNumber, lowerCase(findData.cFileName))).second)
+				if (!found[animationName].insert(make_pair(frameNumber, toLowerCase(findData.cFileName))).second)
 				{
 					OutputGP4PPDebugString("Track Animations : frame " + to_string(frameNumber) + " of " + animationName + " found twice, " + findData.cFileName + " ignored");
 				}
@@ -208,19 +196,7 @@ namespace TrackAnimations
 	// "12" or "6-10", between MIN_FPS and MAX_FPS
 	bool parseFps(const string& text, float& minFps, float& maxFps)
 	{
-		char extra;
-
-		if (sscanf_s(text.c_str(), " %f - %f %c", &minFps, &maxFps, &extra, 1) != 2)
-		{
-			if (sscanf_s(text.c_str(), " %f %c", &minFps, &extra, 1) != 1)
-			{
-				return false;
-			}
-
-			maxFps = minFps;
-		}
-
-		return minFps >= MIN_FPS && maxFps <= MAX_FPS && minFps <= maxFps;
+		return parseRange(text, minFps, maxFps) && minFps >= MIN_FPS && maxFps <= MAX_FPS;
 	}
 
 	// [Default] and per animation Fps from the track's TrackAnimations.ini; no file, section or valid value: GP4's 7 or 8
@@ -312,7 +288,7 @@ namespace TrackAnimations
 				continue;
 			}
 
-			string lowerName = lowerCase(name);
+			string lowerName = toLowerCase(name);
 
 			if (lowerName.find("flag") != string::npos)
 			{
@@ -367,7 +343,7 @@ namespace TrackAnimations
 				continue;
 			}
 
-			map<string, pair<size_t, size_t> >::const_iterator frame = frames.find(lowerCase(fileName));
+			map<string, pair<size_t, size_t> >::const_iterator frame = frames.find(toLowerCase(fileName));
 
 			if (frame != frames.end())
 			{
