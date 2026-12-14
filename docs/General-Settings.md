@@ -122,7 +122,7 @@ TrackAnimations = true
 
 ### Animation textures
 
-An animation is a set of `.tex` files in the track folder (`maps\<track>\`, or the track subfolder with [Track Folders](#Track-Folders)), named `atx_<name><number>.tex`. All the files with the same name before the number are the frames of one animation, played in number order and looped, so the last frame must lead back to the first. The numbers don't need to be consecutive, and `_10` comes after `_9`.
+An animation is a set of `.tex` files in the track's WAD (`<track>.wad`, where GP4's own flags are) or in the track folder (`maps\<track>\`, or the track subfolder with [Track Folders](#Track-Folders)), named `atx_<name><number>.tex`. As for any track file, GP4 uses the WAD's file when both have it. All the files with the same name before the number are the frames of one animation, played in number order and looped, so the last frame must lead back to the first. The numbers don't need to be consecutive, and `_10` comes after `_9`.
 
 ```
 atx_banner_sponsor_1.tex
@@ -132,6 +132,8 @@ atx_banner_sponsor_12.tex
 ```
 
 To animate an object, use any frame of the animation as its texture in the track. Every object using one of the frames is animated, starting from that frame, so objects using different frames of the same animation don't move in step. Only the animations used by the track are loaded. GP4's own flag textures follow the same naming, so tracks made for GP4 keep working.
+
+The crowd is left to GP4: `atx_d_<number>.tex` and `atx_w_<number>.tex` are GP4's dry and wet crowd textures, which GP4 shows as still textures, one per crowd slot, and are never animated. The textures of objects named `CROWD...` are not animated either, whatever their name.
 
 Without GP4++, or with this setting disabled, GP4 only animates its own 58 names, with their first 6 frames (10 for `atx_san_agipflag`), and every other animated object shows the frame it uses as a still texture.
 

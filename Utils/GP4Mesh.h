@@ -21,10 +21,23 @@ namespace GP4PP
 	const DWORD MESH_OBJECTS = 0x1b4;				// arrMeshObjects_0x1b4, MESH_OBJECT_SIZE per object
 	const DWORD MESH_USE_PARENT_MATRIX = 0x1f8;		// useParentMatrix?_0x1f8, byte: every object uses the parent object's matrix (SetMatrix?, UpdateMatrices?, GetWorldBoundingSphere?)
 	const DWORD MESH_PARENT_OBJECT = 0x1fc;			// parentObjectIndex_0x1fc
+	const DWORD MESH_NUM_FVF_BLOCKS = 0x1ec;		// numMeshFVFBlocks_0x1ec
+	const DWORD MESH_FVF_BLOCKS = 0x1f0;			// arrFVFBlocks_0x1f0, FVF_BLOCK_SIZE per block
 	const DWORD MESH_NUM_TEXTURES = 0x208;			// numTextures_0x208, entries of MESH_TEXTURE_INDICES
 	const DWORD MESH_TEXTURE_INDICES = 0x20c;		// arrTextureIndices_0x20c, int*: the texture index of each mesh texture slot (SetTextureSlot?)
 	const DWORD MESH_MATRICES_DIRTY = 0x294;		// matricesDirty_0x294, byte: set by SetMatrix?, UpdateMatrices? rebuilds the object matrices and clears it
 	const DWORD MAX_MESH_OBJECTS = 0x10000;			// sanity limit before walking a mesh's objects
+
+	// CGP4MeshFVFBlock: the mesh's render blocks, each with attribute blocks drawing one object with up to 8 texture slots
+	const DWORD FVF_BLOCK_SIZE = 0x1cc;
+	const DWORD FVF_NUM_ATTRIBUTE_BLOCKS = 0x170;	// numAttributeBlocks_0x170
+	const DWORD FVF_ATTRIBUTE_BLOCKS = 0x174;		// attributeBlocksArray_0x174, ATTRIBUTE_BLOCK_SIZE per block
+
+	// CGP4MeshAttributeBlock
+	const DWORD ATTRIBUTE_BLOCK_SIZE = 0x40;
+	const DWORD ATTRIBUTE_TEXTURE_SLOTS = 0x00;		// textureIndexArray_0x0, int[8]: a mesh texture slot per stage, -1 when none
+	const DWORD ATTRIBUTE_NUM_TEXTURE_SLOTS = 8;
+	const DWORD ATTRIBUTE_OBJECT = 0x24;			// objectIndex_0x24
 
 	// CGP4MeshObject
 	const DWORD MESH_OBJECT_SIZE = 0x34;
@@ -118,6 +131,45 @@ namespace GP4PP
 		BYTE* device = mesh != NULL ? GP4MemLib::MemUtils::field<BYTE*>(mesh, MESH_DEVICE) : NULL;
 
 		return device != NULL ? GP4MemLib::MemUtils::field<BYTE*>(device, DEVICE_MANAGER) : NULL;
+	}
+
+	// Mesh texture slots (any stage) drawn by the objects marked in objects, one bool per slot
+	inline std::vector<bool> textureSlotsOfObjects(BYTE* mesh, const std::vector<bool>& objects)
+	{
+		int numSlots = GP4MemLib::MemUtils::field<int>(mesh, MESH_NUM_TEXTURES);
+		std::vector<bool> slots(numSlots > 0 ? numSlots : 0, false);
+		DWORD numBlocks = GP4MemLib::MemUtils::field<DWORD>(mesh, MESH_NUM_FVF_BLOCKS);
+		BYTE* blocks = GP4MemLib::MemUtils::field<BYTE*>(mesh, MESH_FVF_BLOCKS);
+
+		for (DWORD blockIndex = 0; blocks != NULL && blockIndex < numBlocks; blockIndex++)
+		{
+			BYTE* block = blocks + blockIndex * FVF_BLOCK_SIZE;
+			DWORD numAttributes = GP4MemLib::MemUtils::field<DWORD>(block, FVF_NUM_ATTRIBUTE_BLOCKS);
+			BYTE* attributes = GP4MemLib::MemUtils::field<BYTE*>(block, FVF_ATTRIBUTE_BLOCKS);
+
+			for (DWORD attributeIndex = 0; attributes != NULL && attributeIndex < numAttributes; attributeIndex++)
+			{
+				BYTE* attribute = attributes + attributeIndex * ATTRIBUTE_BLOCK_SIZE;
+				int objectIndex = GP4MemLib::MemUtils::field<int>(attribute, ATTRIBUTE_OBJECT);
+
+				if (objectIndex < 0 || (size_t)objectIndex >= objects.size() || !objects[objectIndex])
+				{
+					continue;
+				}
+
+				for (DWORD stage = 0; stage < ATTRIBUTE_NUM_TEXTURE_SLOTS; stage++)
+				{
+					int slot = GP4MemLib::MemUtils::field<int>(attribute, ATTRIBUTE_TEXTURE_SLOTS + stage * sizeof(int));
+
+					if (slot >= 0 && (size_t)slot < slots.size())
+					{
+						slots[slot] = true;
+					}
+				}
+			}
+		}
+
+		return slots;
 	}
 
 	inline void hideAllObjects(BYTE* mesh)

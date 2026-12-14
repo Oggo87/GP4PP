@@ -1,7 +1,9 @@
 #pragma once
 
 #include <windows.h>
+#include <string.h>
 #include <string>
+#include <vector>
 #include "../GP4MemLib/GP4MemLib.h"
 
 namespace GP4PP
@@ -39,6 +41,40 @@ namespace GP4PP
 		GP4SprintfFunc(folder, reinterpret_cast<const char*>(s_trackFolderFormat), reinterpret_cast<const char*>(g_trackFolderPrefix), reinterpret_cast<const char*>(arr_TrackWadNames + trackIndex * TRACK_WAD_NAME_SIZE));
 
 		return folder;
+	}
+
+	// GP4's open wad (OpenWad / CloseWad, one at a time): OpenFile reads from it before the disk
+	const DWORD IsWadOpen = 0x00a05c28;				// int
+	const DWORD PTR_WadFile = 0x00a03a18;			// FILE*
+	const DWORD nFilesInWad = 0x00a03a1c;			// entries of PTR_WadFileStruct
+	const DWORD PTR_WadFileStruct = 0x00a03a20;		// WAD_ENTRY_SIZE per entry: name, offset, size
+	const DWORD WAD_ENTRY_SIZE = 0x88;
+	const DWORD WAD_ENTRY_NAME_SIZE = 0x80;
+
+	// Files of the open wad directly in folder ("maps\monza2001\", without case), without the folder; empty when no wad is open
+	inline std::vector<std::string> wadFileNames(const std::string& folder)
+	{
+		std::vector<std::string> names;
+		BYTE* entries = GP4MemLib::MemUtils::addressToValue<BYTE*>(PTR_WadFileStruct);
+		DWORD numEntries = GP4MemLib::MemUtils::addressToValue<DWORD>(nFilesInWad);
+
+		if (GP4MemLib::MemUtils::addressToValue<int>(IsWadOpen) == 0 || GP4MemLib::MemUtils::addressToValue<void*>(PTR_WadFile) == NULL || entries == NULL)
+		{
+			return names;
+		}
+
+		for (DWORD i = 0; i < numEntries; i++)
+		{
+			const char* name = reinterpret_cast<const char*>(entries + i * WAD_ENTRY_SIZE);
+			size_t length = strnlen(name, WAD_ENTRY_NAME_SIZE);
+
+			if (length > folder.size() && _strnicmp(name, folder.c_str(), folder.size()) == 0 && memchr(name + folder.size(), '\\', length - folder.size()) == NULL)
+			{
+				names.push_back(std::string(name + folder.size(), length - folder.size()));
+			}
+		}
+
+		return names;
 	}
 
 	// GP4's check on a copy: true when the file is missing (or the name too long to check)

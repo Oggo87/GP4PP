@@ -38,10 +38,16 @@ namespace TrackAnimations
 
 	// Track files and frame rates
 	const char* ANIMATION_FILES = "atx*.tex";
+	const char* ANIMATION_PREFIX = "atx";
 	const char* TRACK_INI = "TrackAnimations.ini";
 	const float MIN_FPS = 1.0f;
 	const float MAX_FPS = 60.0f;
 	const size_t MAX_FRAME_DIGITS = 9;
+
+	// GP4's crowd (CrowdManager::LoadCrowd?): the dry / wet crowd textures stay still, one frame per slot, and the atx slots
+	// of the CROWD* objects are its own
+	const char* CROWD_ANIMATIONS[] = { "atx_d", "atx_w" };
+	const char* CROWD_OBJECT_PREFIX = "crowd";
 
 	struct Animation
 	{
@@ -83,7 +89,7 @@ namespace TrackAnimations
 	{
 		string name = toLowerCase(fileName);
 
-		if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".tex") != 0)
+		if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".tex") != 0 || name.compare(0, strlen(ANIMATION_PREFIX), ANIMATION_PREFIX) != 0)
 		{
 			return false;
 		}
@@ -112,33 +118,76 @@ namespace TrackAnimations
 		return !animationName.empty();
 	}
 
-	// Every atx*.tex frame sequence in the current directory (the track folder), false when there is no atx*.tex file at all
-	bool findAnimations()
+	bool isCrowdAnimation(const string& animationName)
 	{
-		map<string, map<unsigned long, string> > found;
+		for (size_t i = 0; i < sizeof(CROWD_ANIMATIONS) / sizeof(CROWD_ANIMATIONS[0]); i++)
+		{
+			if (animationName == CROWD_ANIMATIONS[i])
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// Every atx frame sequence of the track, in its wad (GP4 reads it first) and in its folder (the current directory),
+	// GP4's crowd textures left out. False when there is no atx frame file at all
+	bool findAnimations(const string& folder)
+	{
+		vector<string> fileNames = wadFileNames(folder);
 		WIN32_FIND_DATAA findData;
 		HANDLE find = FindFirstFileA(ANIMATION_FILES, &findData);
 
-		if (find == INVALID_HANDLE_VALUE)
+		if (find != INVALID_HANDLE_VALUE)
 		{
-			return false;
+			do
+			{
+				if ((findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+				{
+					fileNames.push_back(findData.cFileName);
+				}
+			} while (FindNextFileA(find, &findData));
+
+			FindClose(find);
 		}
 
-		do
+		bool hasAnimationFiles = false;
+		map<string, map<unsigned long, string> > found;
+		map<string, size_t> crowdFrames;
+
+		for (size_t i = 0; i < fileNames.size(); i++)
 		{
 			string animationName;
 			unsigned long frameNumber;
 
-			if ((findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && splitFrameName(findData.cFileName, animationName, frameNumber))
+			if (!splitFrameName(fileNames[i], animationName, frameNumber))
 			{
-				if (!found[animationName].insert(make_pair(frameNumber, toLowerCase(findData.cFileName))).second)
-				{
-					OutputGP4PPDebugString("Track Animations : frame " + to_string(frameNumber) + " of " + animationName + " found twice, " + findData.cFileName + " ignored");
-				}
+				continue;
 			}
-		} while (FindNextFileA(find, &findData));
 
-		FindClose(find);
+			hasAnimationFiles = true;
+
+			if (isCrowdAnimation(animationName))
+			{
+				crowdFrames[animationName]++;
+				continue;
+			}
+
+			// The same file in the wad and the folder is one frame (GP4 opens the wad's)
+			string fileName = toLowerCase(fileNames[i]);
+			pair<map<unsigned long, string>::iterator, bool> inserted = found[animationName].insert(make_pair(frameNumber, fileName));
+
+			if (!inserted.second && inserted.first->second != fileName)
+			{
+				OutputGP4PPDebugString("Track Animations : frame " + to_string(frameNumber) + " of " + animationName + " found twice, " + fileNames[i] + " ignored");
+			}
+		}
+
+		for (map<string, size_t>::const_iterator it = crowdFrames.begin(); it != crowdFrames.end(); ++it)
+		{
+			OutputGP4PPDebugString("Track Animations : " + it->first + " is GP4's crowd, not animated");
+		}
 
 		for (map<string, map<unsigned long, string> >::const_iterator it = found.begin(); it != found.end(); ++it)
 		{
@@ -156,7 +205,7 @@ namespace TrackAnimations
 			animations.push_back(animation);
 		}
 
-		return true;
+		return hasAnimationFiles;
 	}
 
 	// "12" or "6-10", between MIN_FPS and MAX_FPS
@@ -277,6 +326,19 @@ namespace TrackAnimations
 			}
 		}
 
+		// The texture slots of the CROWD* objects (any stage) are left to GP4's crowd
+		DWORD numObjects = MemUtils::field<DWORD>(trackMesh, MESH_NUM_OBJECTS);
+		vector<bool> crowdObjects(MemUtils::field<BYTE*>(trackMesh, MESH_OBJECTS) != NULL && numObjects <= MAX_MESH_OBJECTS ? numObjects : 0, false);
+
+		for (size_t objectIndex = 0; objectIndex < crowdObjects.size(); objectIndex++)
+		{
+			const char* name = meshObjectName(trackMesh, (int)objectIndex);
+			crowdObjects[objectIndex] = name != NULL && _strnicmp(name, CROWD_OBJECT_PREFIX, strlen(CROWD_OBJECT_PREFIX)) == 0;
+		}
+
+		vector<bool> crowdSlots = textureSlotsOfObjects(trackMesh, crowdObjects);
+		size_t crowdMatches = 0;
+
 		int numSlots = MemUtils::field<int>(trackMesh, MESH_NUM_TEXTURES);
 		int* textureIndices = MemUtils::field<int*>(trackMesh, MESH_TEXTURE_INDICES);
 
@@ -291,12 +353,21 @@ namespace TrackAnimations
 
 			map<string, pair<size_t, size_t> >::const_iterator frame = frames.find(toLowerCase(fileName));
 
-			if (frame != frames.end())
+			if (frame != frames.end() && (size_t)slot < crowdSlots.size() && crowdSlots[slot])
+			{
+				crowdMatches++;
+			}
+			else if (frame != frames.end())
 			{
 				SlotMatch match = { slot, frame->second.first, frame->second.second, textureIndices[slot] };
 				matches.push_back(match);
 				animations[frame->second.first].used = true;
 			}
+		}
+
+		if (crowdMatches > 0)
+		{
+			OutputGP4PPDebugString("Track Animations : " + to_string(crowdMatches) + " texture slots of CROWD objects left to GP4's crowd");
 		}
 
 		return matches;
@@ -398,7 +469,7 @@ namespace TrackAnimations
 		SetTextureBasePathFunc(textureManager, folder.c_str());
 		SetCurrentDirectoryA(folder.c_str());
 
-		bool hasAnimationFiles = findAnimations();
+		bool hasAnimationFiles = findAnimations(folder);
 		vector<SlotMatch> matches;
 
 		if (hasAnimationFiles)
