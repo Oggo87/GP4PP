@@ -53,7 +53,8 @@ namespace TrackAnimations
 	{
 		string name;				// lower case, without the frame number and trailing '_'
 		vector<string> frameFiles;	// in frame number order
-		vector<int> textures;		// -1 when not loaded (or failed)
+		vector<int> textures;		// every frame, -1 when not loaded: released at the end
+		vector<size_t> playable;	// the frames of textures that loaded, in order: the ones shown
 		bool used;
 		bool gp4Fps;				// no Fps for it: GP4's 7 or 8
 		float minFps;
@@ -64,7 +65,7 @@ namespace TrackAnimations
 	{
 		int slot;					// mesh texture slot
 		size_t animation;
-		size_t frame;
+		size_t frame;				// index in the animation's playable frames
 		DWORD frameMs;
 		DWORD elapsedMs;
 	};
@@ -214,12 +215,41 @@ namespace TrackAnimations
 		return parseRange(text, minFps, maxFps) && minFps >= MIN_FPS && maxFps <= MAX_FPS;
 	}
 
+	// The track's TrackAnimations.ini: the wad's copy, as for the frames, or the folder's
+	bool loadTrackIni(const string& folder, IniFile& trackIni)
+	{
+		string text;
+
+		if (trackWadFileText(folder + TRACK_INI, text) && trackIni.loadFromString(text))
+		{
+			OutputGP4PPDebugString("Track Animations : " + string(TRACK_INI) + " read from " + trackWadName());
+			return true;
+		}
+
+		if (trackIni.load(TRACK_INI))
+		{
+			OutputGP4PPDebugString("Track Animations : " + string(TRACK_INI) + " read from " + folder);
+			return true;
+		}
+
+		return false;
+	}
+
+	string fpsText(float minFps, float maxFps)
+	{
+		char text[32];
+
+		sprintf_s(text, minFps == maxFps ? "%g fps" : "%g-%g fps", minFps, maxFps);
+
+		return text;
+	}
+
 	// [Default] and per animation Fps from the track's TrackAnimations.ini; no file, section or valid value: GP4's 7 or 8
-	void readFrameRates()
+	void readFrameRates(const string& folder)
 	{
 		IniFile trackIni;
 
-		if (!trackIni.load(TRACK_INI))
+		if (!loadTrackIni(folder, trackIni))
 		{
 			return;
 		}
@@ -249,22 +279,30 @@ namespace TrackAnimations
 				fps = trackIni.get(animation.name + "_", "Fps", "").getString();
 			}
 
-			if (!fps.empty() && parseFps(fps, animation.minFps, animation.maxFps))
+			bool ownFps = !fps.empty() && parseFps(fps, animation.minFps, animation.maxFps);
+
+			if (ownFps)
 			{
 				animation.gp4Fps = false;
-				continue;
+			}
+			else
+			{
+				if (!fps.empty())
+				{
+					OutputGP4PPDebugString("Track Animations : invalid [" + animation.name + "] Fps = " + fps + ", default used");
+				}
+
+				if (hasDefault)
+				{
+					animation.gp4Fps = false;
+					animation.minFps = defaultMin;
+					animation.maxFps = defaultMax;
+				}
 			}
 
-			if (!fps.empty())
+			if (animation.used && !animation.gp4Fps)
 			{
-				OutputGP4PPDebugString("Track Animations : invalid [" + animation.name + "] Fps = " + fps + ", default used");
-			}
-
-			if (hasDefault)
-			{
-				animation.gp4Fps = false;
-				animation.minFps = defaultMin;
-				animation.maxFps = defaultMax;
+				OutputGP4PPDebugString("Track Animations : " + animation.name + " at " + fpsText(animation.minFps, animation.maxFps) + (ownFps ? "" : " (Default)"));
 			}
 		}
 	}
@@ -384,10 +422,14 @@ namespace TrackAnimations
 			{
 				int textureIndex = animation.used ? GetTextureIndexFunc(textureManager, animation.frameFiles[frame].c_str(), TEXTURE_FLAG_SHARED, D3DFMT_DEFAULT, D3DFMT_DEFAULT, 0, 0, 0) : -1;
 
-				// Kept either way, as GP4 does: the slot is reserved and released at the end
+				// Kept either way, as GP4 does: the slot is reserved and released at the end. A failed frame is skipped, as if missing
 				if (animation.used && !textureLoaded(textureManager, textureIndex))
 				{
-					OutputGP4PPDebugString("Track Animations : " + animation.frameFiles[frame] + " failed to load");
+					OutputGP4PPDebugString("Track Animations : " + animation.frameFiles[frame] + " failed to load, skipped");
+				}
+				else if (animation.used)
+				{
+					animation.playable.push_back(animation.textures.size());
 				}
 
 				animation.textures.push_back(textureIndex);
@@ -429,20 +471,17 @@ namespace TrackAnimations
 		for (size_t i = 0; i < animatedSlots.size(); i++)
 		{
 			AnimatedSlot& animatedSlot = animatedSlots[i];
-			const vector<int>& textures = animations[animatedSlot.animation].textures;
+			const Animation& animation = animations[animatedSlot.animation];
 
 			animatedSlot.elapsedMs += elapsed;
 
 			if (animatedSlot.elapsedMs >= animatedSlot.frameMs)
 			{
-				animatedSlot.frame = (animatedSlot.frame + animatedSlot.elapsedMs / animatedSlot.frameMs) % textures.size();
+				animatedSlot.frame = (animatedSlot.frame + animatedSlot.elapsedMs / animatedSlot.frameMs) % animation.playable.size();
 				animatedSlot.elapsedMs %= animatedSlot.frameMs;
 			}
 
-			if (textures[animatedSlot.frame] != -1)
-			{
-				SetTextureSlotFunc(trackMesh, animatedSlot.slot, textures[animatedSlot.frame], false);
-			}
+			SetTextureSlotFunc(trackMesh, animatedSlot.slot, animation.textures[animation.playable[animatedSlot.frame]], false);
 		}
 	}
 
@@ -474,8 +513,8 @@ namespace TrackAnimations
 
 		if (hasAnimationFiles)
 		{
-			readFrameRates();
 			matches = matchSlots();
+			readFrameRates(folder);
 			loadUsedAnimations();
 		}
 
@@ -492,7 +531,23 @@ namespace TrackAnimations
 		// As GP4: the slot's own texture is released once it is animated (after the frames are loaded, they may share it)
 		for (size_t i = 0; i < matches.size(); i++)
 		{
-			AnimatedSlot animatedSlot = { matches[i].slot, matches[i].animation, matches[i].frame, pickFrameMs(animations[matches[i].animation]), 0 };
+			const Animation& animation = animations[matches[i].animation];
+
+			// Nothing loaded: the slot keeps its own texture
+			if (animation.playable.empty())
+			{
+				continue;
+			}
+
+			// The matched frame, or the next one that loaded
+			size_t start = 0;
+
+			while (start < animation.playable.size() && animation.playable[start] < matches[i].frame)
+			{
+				start++;
+			}
+
+			AnimatedSlot animatedSlot = { matches[i].slot, matches[i].animation, start % animation.playable.size(), pickFrameMs(animation), 0 };
 			ReleaseTextureFunc(textureManager, matches[i].originalTexture);
 			animatedSlots.push_back(animatedSlot);
 		}

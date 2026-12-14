@@ -122,7 +122,7 @@ TrackAnimations = true
 
 ### Animation textures
 
-An animation is a set of `.tex` files in the track's WAD (`<track>.wad`, where GP4's own flags are) or in the track folder (`maps\<track>\`, or the track subfolder with [Track Folders](#Track-Folders)), named `atx_<name><number>.tex`. As for any track file, GP4 uses the WAD's file when both have it. All the files with the same name before the number are the frames of one animation, played in number order and looped, so the last frame must lead back to the first. The numbers don't need to be consecutive, and `_10` comes after `_9`.
+An animation is a set of `.tex` files in the track's WAD (`<track>.wad`, where GP4's own flags are) or in the track folder (`maps\<track>\`), named `atx_<name><number>.tex`. As for any track file, GP4 uses the WAD's file when both have it. All the files with the same name before the number are the frames of one animation, played in number order and looped, so the last frame must lead back to the first. The numbers don't need to be consecutive, and `_10` comes after `_9`. A frame that fails to load is skipped, as if it were missing, and reported in the log.
 
 ```
 atx_banner_sponsor_1.tex
@@ -141,7 +141,7 @@ As in GP4, objects with `flag` in their name are hidden in unlimited practice an
 
 ### Frame rates
 
-By default each animated object runs at 7 or 8 frames per second, as in GP4. The frame rates can be set per track in an optional `TrackAnimations.ini` file in the track folder, with one section per animation, named as the files without the number and `.tex`. `Fps` is a frame rate, from 1 to 60, or a range: each object then gets its own frame rate in that range, so a row of flags doesn't move in sync. `[Default]` applies to the animations without their own section.
+By default each animated object runs at 7 or 8 frames per second, as in GP4. The frame rates can be set per track in an optional `TrackAnimations.ini` file in the track's WAD or folder (the WAD's copy is used when both have it), with one section per animation, named as the files without the number and `.tex`. `Fps` is a frame rate, from 1 to 60, or a range: each object then gets its own frame rate in that range, so a row of flags doesn't move in sync. `[Default]` applies to the animations without their own section.
 
 Example - `maps\<track>\TrackAnimations.ini`
 
@@ -160,3 +160,5 @@ Fps = 5
 ```
 
 Unlike GP4, frame rates don't slow down when the game's frame rate is low.
+
+The log reports where `TrackAnimations.ini` was read from and the frame rate of each animation the track uses, with invalid values reported and replaced by the default.
