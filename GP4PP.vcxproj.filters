@@ -96,6 +96,9 @@
     <ClCompile Include="Patches\SteeringWheels.cpp">
       <Filter>Patches\Source</Filter>
     </ClCompile>
+    <ClCompile Include="Patches\TrackAnimations.cpp">
+      <Filter>Patches\Source</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Patches\Assets.h">
@@ -128,6 +131,12 @@
     <ClInclude Include="Utils\GP4Mesh.h">
       <Filter>Utils</Filter>
     </ClInclude>
+    <ClInclude Include="Utils\GP4Session.h">
+      <Filter>Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="Utils\GP4Textures.h">
+      <Filter>Utils</Filter>
+    </ClInclude>
     <ClInclude Include="Utils\CGP4Glass.h">
       <Filter>Utils</Filter>
     </ClInclude>
@@ -156,6 +165,9 @@
       <Filter>Patches\Header</Filter>
     </ClInclude>
     <ClInclude Include="Patches\SteeringWheels.h">
+      <Filter>Patches\Header</Filter>
+    </ClInclude>
+    <ClInclude Include="Patches\TrackAnimations.h">
       <Filter>Patches\Header</Filter>
     </ClInclude>
   </ItemGroup>

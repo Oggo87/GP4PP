@@ -1,6 +1,6 @@
 # General Settings
 
-This section contains seven entries:
+This section contains eight entries:
 
 * [Disable CD Check](#Disable-CD-Check)
 * [Fix 3D Wheels](#Fix-3D-Wheels)
@@ -9,6 +9,7 @@ This section contains seven entries:
 * [Cockpit Visor](#Cockpit-Visor)
 * [Fix Visor Shader](#Fix-Visor-Shader)
 * [Show Opponents Fuel Laps](#Show-Opponents-Fuel-Laps)
+* [Track Animations](#Track-Animations)
 
 ```ini
 [Settings]
@@ -20,6 +21,7 @@ TrackFolders = false
 CockpitVisor = false
 FixVisorShader = false
 ShowOpponentsFuelLaps = false
+TrackAnimations = false
 ```
 
 ## Disable CD Check
@@ -106,3 +108,57 @@ The `StWheelAdvancedCarShader` setting was superseded in 2.3.2 by [AdvancedCarSh
 In a race, GP4 only shows the fuel laps of the player's car: when viewing another car's cockpit, its fuel laps are shown as `--.-`. When this setting is enabled, every car shows its own fuel laps, on the dash and steering wheel digits as well as on the LCD. Outside a race GP4 already shows every car's fuel laps, so nothing changes there.
 
 It also applies to the 3D external steering wheels (see [UseCockpitWheel](Steering-Wheels-Settings.md#UseCockpitWheel)), which otherwise show `--.-` for every car but the player's, as GP4's own dash does.
+
+## Track Animations
+
+GP4 animates the track flags from a fixed list of 58 texture names (`atx_flag_chqb_1.tex` to `atx_flag_yel_6.tex` and `atx_san_agipflag001.tex` to `atx_san_agipflag010.tex`), on objects named `flag` only, with up to 10 animations of 15 frames each. When this setting is enabled, GP4++ replaces GP4's flag animations: any number of animations, with any number of frames, on any track object.
+
+Example - Track Animations enabled
+
+```ini
+[Settings]
+TrackAnimations = true
+```
+
+### Animation textures
+
+An animation is a set of `.tex` files in the track's WAD (`<track>.wad`, where GP4's own flags are) or in the track folder (`maps\<track>\`), named `atx_<name><number>.tex`. As for any track file, GP4 uses the WAD's file when both have it. All the files with the same name before the number are the frames of one animation, played in number order and looped, so the last frame must lead back to the first. The numbers don't need to be consecutive, and `_10` comes after `_9`. A frame that fails to load is skipped, as if it were missing, and reported in the log.
+
+```
+atx_banner_sponsor_1.tex
+atx_banner_sponsor_2.tex
+...
+atx_banner_sponsor_12.tex
+```
+
+To animate an object, use any frame of the animation as its texture in the track. Every object using one of the frames is animated, starting from that frame, so objects using different frames of the same animation don't move in step. Only the animations used by the track are loaded. GP4's own flag textures follow the same naming, so tracks made for GP4 keep working.
+
+The crowd is left to GP4: `atx_d_<number>.tex` and `atx_w_<number>.tex` are GP4's dry and wet crowd textures, which GP4 shows as still textures, one per crowd slot, and are never animated. The textures of objects named `CROWD...` are not animated either, whatever their name.
+
+Without GP4++, or with this setting disabled, GP4 only animates its own 58 names, with their first 6 frames (10 for `atx_san_agipflag`), and every other animated object shows the frame it uses as a still texture.
+
+As in GP4, objects with `flag` in their name are hidden in unlimited practice and free practice 1 and 2, except `big_agip`.
+
+### Frame rates
+
+By default each animated object runs at 7 or 8 frames per second, as in GP4. The frame rates can be set per track in an optional `TrackAnimations.ini` file in the track's WAD or folder (the WAD's copy is used when both have it), with one section per animation, named as the files without the number and `.tex`. `Fps` is a frame rate, from 1 to 60, or a range: each object then gets its own frame rate in that range, so a row of flags doesn't move in sync. `[Default]` applies to the animations without their own section.
+
+Example - `maps\<track>\TrackAnimations.ini`
+
+```ini
+[Default]
+Fps = 7-8
+
+[atx_flag_red]
+Fps = 12
+
+[atx_san_agipflag]
+Fps = 6-10
+
+[atx_banner_sponsor]
+Fps = 5
+```
+
+Unlike GP4, frame rates don't slow down when the game's frame rate is low.
+
+The log reports where `TrackAnimations.ini` was read from and the frame rate of each animation the track uses, with invalid values reported and replaced by the default.

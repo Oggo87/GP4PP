@@ -1,6 +1,8 @@
 #pragma once
 #include <string>
 #include <map>
+#include <ctype.h>
+#include <stdio.h>
 #include <windows.h>
 
 using namespace std;
@@ -43,6 +45,42 @@ namespace GP4PP
 		}
 
 		return result;
+	}
+
+	inline string toLowerCase(string text)
+	{
+		for (size_t i = 0; i < text.size(); i++)
+		{
+			text[i] = (char)tolower((unsigned char)text[i]);
+		}
+
+		return text;
+	}
+
+	// A value or a range, "12", "-5", "6-10", "-10 - -5" (spaces allowed): min and max, the same for a single value, in order
+	// whichever way the range is written. False when the text is neither
+	inline bool parseRange(const string& text, float& minValue, float& maxValue)
+	{
+		char extra;
+
+		if (sscanf_s(text.c_str(), " %f - %f %c", &minValue, &maxValue, &extra, 1) != 2)
+		{
+			if (sscanf_s(text.c_str(), " %f %c", &minValue, &extra, 1) != 1)
+			{
+				return false;
+			}
+
+			maxValue = minValue;
+		}
+
+		if (minValue > maxValue)
+		{
+			float swap = minValue;
+			minValue = maxValue;
+			maxValue = swap;
+		}
+
+		return true;
 	}
 
 };

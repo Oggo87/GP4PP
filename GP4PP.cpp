@@ -6,6 +6,7 @@
 #include "Patches/Pitcrew.h"
 #include "Patches/RearLight.h"
 #include "Patches/SteeringWheels.h"
+#include "Patches/TrackAnimations.h"
 #include "Utils/Tweaker.h"
 #include "Utils/Helpers.h"
 #include "IniLib/IniLib.h"
@@ -48,6 +49,9 @@ DWORD WINAPI MainThread(LPVOID param)
 
 		// Load General Settings
 		General::LoadSettings(iniSettings);
+
+		// Load Track Animations Settings
+		TrackAnimations::LoadSettings(iniSettings);
 
 		// Load D3D Settings
 		D3D::LoadSettings(iniSettings);
@@ -101,6 +105,9 @@ DWORD WINAPI MainThread(LPVOID param)
 
 	//Apply Steering Wheels patches
 	SteeringWheels::ApplyPatches();
+
+	//Apply Track Animations patches
+	TrackAnimations::ApplyPatches();
 
 	return 0;
 }
