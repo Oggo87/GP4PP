@@ -1,10 +1,15 @@
 # Rear Light Settings
 
-This section contains to control the bhaviour of the rear light(s). All options can be combined as desired, and the rear light will transition seamlessly between the different states and the regular "off" state. These states are:
+This section contains settings to control the behaviour of the rear light(s). All options can be combined as desired, and the rear light will transition seamlessly between the different states and the regular "off" state. These states are:
 
 * [Wet Weather](#Wet-Weather)
 * [Brake](#Brake)
+* [Pit Limiter](#Pit-Limiter)
 * [Charge ERS](#Charge-ERS)
+
+The default settings describe GP4's own rear light: on once the car's wheels have been wet (it then stays on for the rest of the session), and blinking in the pit lane while the pit lane speed limiter is on. With the default settings GP4's own rear light is used. As soon as any setting differs from the defaults, GP4++ controls the rear light entirely, following these settings only.
+
+The blinking period is the time between the light turning on and turning off, so a period of 250ms gives 2 blinks per second (2Hz).
 
 ## Wet Weather
 
@@ -22,7 +27,7 @@ This setting enables blinking of the rear light in case of wet weather. The entr
 
 This setting controls the blinking period of the rear light in case of wet weather. The entry is specified in milliseconds.
 
-Example - Rear light on in case of wet weather, blinking, with a period of 250ms (4Hz)
+Example - Rear light on in case of wet weather, blinking, with a period of 250ms (2Hz)
 
 ```ini
 [RearLight]
@@ -53,21 +58,21 @@ BrakeThreshold = 5
 
 ## Pit Limiter
 
-These settings allow to control the behaviour of the rear light when the pit limiter is active. When enabled alongisde GP4 Tweaker's Pit Limiter tweak,GP4++ will detect the pit limiter status set by GP4 Tweaker.
+These settings allow to control the behaviour of the rear light when the pit lane speed limiter is active, for every car in the pit lane (parked cars excluded). When enabled alongside GP4 Tweaker's Pit Limiter tweak, GP4++ will detect the pit limiter status set by GP4 Tweaker for the player's car.
 
 ### PitLimiter
 
-This setting enables the rear light to be turned on or off when the pit limiter is active. The entry can be set to `true` / `false` or `1` / `0`.
+This setting enables the rear light to be turned on or off when the pit limiter is active. The entry can be set to `true` / `false` or `1` / `0`. Default is `true`, as in GP4.
 
 ### PitLimiterBlinking
 
-This setting enables blinking of the rear light when the pit limiter is active. The entry can be set to `true` / `false` or `1` / `0`.
+This setting enables blinking of the rear light when the pit limiter is active. The entry can be set to `true` / `false` or `1` / `0`. Default is `true`, as in GP4.
 
 ### PitLimiterPeriod
 
-This setting controls the blinking period of the rear light when the pit limiter is active. The entry is specified in milliseconds.
+This setting controls the blinking period of the rear light when the pit limiter is active. The entry is specified in milliseconds. Default is `67`, matching GP4's own blinking (4 frames on, 4 frames off at 60 fps, about 7.5Hz).
 
-Example - Rear light on when pit limiter is active, blinking, with a period of 500ms (2Hz)
+Example - Rear light on when pit limiter is active, blinking, with a period of 500ms (1Hz)
 
 ```ini
 [RearLight]
@@ -92,7 +97,7 @@ This setting enables blinking of the rear light while simulating the charging of
 
 This setting controls the blinking period of the rear light while simulating the charging of the ERS battery. The entry is specified in milliseconds.
 
-Example - Rear light on while simulating ERS charging, blinking, with a period of 500ms (2Hz)
+Example - Rear light on while simulating ERS charging, blinking, with a period of 500ms (1Hz)
 
 ```ini
 [RearLight]

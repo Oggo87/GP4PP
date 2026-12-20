@@ -15,6 +15,7 @@
     * Added option to animate any number of track textures, with any number of frames, on any track object, from `atx_<name><number>.tex` files in the track folder, with optional per-animation frame rates in the track's `TrackAnimations.ini`. See [General Settings](General-Settings.md#Track-Animations) for more details
     * Fixed files read from the end of a WAD resuming one byte early after reading other files from the WAD, for example a pitcrew anim set file added or changed by a WAD tool failing to load and crashing the game
     * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
+    * The rear light settings now take over GP4's rear light entirely as soon as any setting differs from the defaults, which describe GP4's own rear light. `PitLimiter` now follows GP4's pit lane speed limiter for every car, and is enabled by default, blinking with a 67ms period as in GP4. See [Rear Light Settings](Rear-Light-Settings.md#Pit-Limiter) for more details
 
 * 2.3.1
     * Added GP4 Tweaker compatibility for the 3D external steering wheels: when GP4 Tweaker's `SteerPos` tweak is enabled, they use its per-car steering wheel positions. See [Steering Wheels Settings](Steering-Wheels-Settings.md#UseCockpitWheel) for more details

@@ -19,7 +19,7 @@ namespace RearLight
 	bool chargeERSLight = false;
 
 	short brakeThreshold = 5; //%
-	bool pitLimiterLight = false;
+	bool pitLimiterLight = true;	// GP4 blinks the light in the pit lane while its limiter is on
 
 	//Target Addresses
 	DWORD rearLightFunctionAddress = 0x005108f4;
@@ -28,15 +28,15 @@ namespace RearLight
 	DWORD rearLightFunctionJumpBackAddress = 0x005108f9;
 
 	//Function Addresses
-	DWORD IsRearLightOn = 0x00510778;	// isRearLightOn?(ESI = CarDynamicData, EAX = car index): GP4's own light, on when the track is wet
+	DWORD IsRearLightOn = 0x00510778;	// IsCarRearLightOn?(ESI = CarDynamicData, EAX = car index): GP4's pit limiter blink, else its rain light
 
 	//Parameters
 	unsigned short maxBrakeValue = 0x4000;
 	unsigned short minBrakeValue = 0x333;
 	const int32_t ONE_FOOT_PER_SECOND = 0x400000;	// CarDynamicData speed units
+	const int GP4_BLINK_PERIOD_MS = 67;		// GP4's pit limiter blink: 4 frames on, 4 off, ~67 ms each at 60 fps
 
 	//Data Variables
-	unsigned int gp4RearLightOn = 0;
 	unsigned int rearLightOn = 0;
 
 	unsigned int carIndex = 0;
@@ -54,7 +54,7 @@ namespace RearLight
 	int RearLight::wetWeatherPeriodMs = 250;
 
 	bool RearLight::pitLimiterBlinking = true;
-	int RearLight::pitLimiterPeriodMs = 500;
+	int RearLight::pitLimiterPeriodMs = GP4_BLINK_PERIOD_MS;
 
 	bool RearLight::chargeERSBlinking = true;
 	int RearLight::chargeERSPeriodMs = 500;
@@ -64,15 +64,20 @@ namespace RearLight
 
 	vector<RearLight> rearLights;		// one per car, sized with GP4's car count
 
-	// GP4's own rear light: on when the track is wet. Hooked only for something it does not do
+	// GP4's own rear light: steady on with its rain light, blinking in the pit lane while its limiter is on. The defaults describe it;
+	// any other setting hooks the light and GP4++ decides it alone
 	bool differsFromGP4()
 	{
-		return !wetWeatherLight || RearLight::wetWeatherBlinking || brakeLight || pitLimiterLight || chargeERSLight;
+		return !wetWeatherLight || RearLight::wetWeatherBlinking || brakeLight || chargeERSLight ||
+			!pitLimiterLight || !RearLight::pitLimiterBlinking || RearLight::pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS;
 	}
 
-	int calcRearLightState(unsigned int car, CarDynamicData* carDynData, bool wet)
+	int calcRearLightState(unsigned int car, CarDynamicData* carDynData)
 	{
-		// Only if GP4's car is not one of the cars read at load: GP4's own light
+		// GP4's rain light (IsCarRainLightOn?): set once a car's wheels are wet, kept for the rest of the session
+		bool wet = carDynData->flags_0x230.rainLightOn;
+
+		// Only if GP4's car is not one of the cars read at load: GP4's rain light
 		if (car >= rearLights.size())
 		{
 			return wet ? 1 : 0;
@@ -84,7 +89,7 @@ namespace RearLight
 		{
 			light.setState(BRAKE);
 		}
-		else if (pitLimiterLight && PitLimiter::updateSatus(carDynData))
+		else if (pitLimiterLight && PitLimiter::isActive(carDynData))
 		{
 			light.setState(PIT_LIMITER);
 		}
@@ -112,11 +117,8 @@ namespace RearLight
 		__asm mov carIndex, EAX
 		__asm mov carDynDataAddress, ESI
 
-		//GP4's own light, on when the track is wet, same inputs
-		__asm call IsRearLightOn
-		__asm mov gp4RearLightOn, EAX
-
-		rearLightOn = calcRearLightState(carIndex, MemUtils::addressToPtr<CarDynamicData>(carDynDataAddress), gp4RearLightOn != 0);
+		// GP4++ decides the light alone: GP4's IsCarRearLightOn? is not called
+		rearLightOn = calcRearLightState(carIndex, MemUtils::addressToPtr<CarDynamicData>(carDynDataAddress));
 
 		RegUtils::restoreVolatileRegisters();
 
