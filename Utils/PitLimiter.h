@@ -6,6 +6,15 @@
 
 namespace GP4PP
 {
+	// GP4++'s reading of bits 0-2 of CarDynamicData::flags_0x09C (not a GP4 enum: GP4 sets those bits separately)
+	enum CarPitLaneState : uint8_t {
+		PITSTATE_ON_TRACK = 0,		// on track
+		PITSTATE_IN_PITLANE = 1,	// in pitlane
+		PITSTATE_ENTERING_PITS = 2,	// leaving pits
+		PITSTATE_LEAVING_PITS = 3,	// entering pits
+		PITSTATE_UNKNOWN = 4		// unknown / other / menu
+	};
+
 	typedef std::map<CarDynamicData*, CarPitLaneState> PitLaneStates;
 
 	class PitLimiter {
@@ -44,7 +53,7 @@ namespace GP4PP
 			}
 
 			CarPitLaneState currentPitLaneState = pitLaneStates[carDynData];
-			CarPitLaneState newPitLaneState = static_cast<CarPitLaneState>(carDynData->pitLaneState & 7);
+			CarPitLaneState newPitLaneState = static_cast<CarPitLaneState>(carDynData->flags_0x09C.raw & 7);
 
 			if ((currentPitLaneState != newPitLaneState) && // state changed
 				((carDynData->pitSeq == CarPitSequence::PITSEQ_PIT_MENU) || // always update when in pit menu (force initial state to IN_PITLANE)

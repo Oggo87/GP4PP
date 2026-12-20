@@ -89,7 +89,7 @@ namespace RearLight
 			light.setState(PIT_LIMITER);
 		}
 		// charging when speed > 1ft/s (~1km/h) and either throttle not pressed or brake pressed
-		else if (chargeERSLight && (carDynData->speed > ONE_FOOT_PER_SECOND) && ((carDynData->throttle == 0) || (carDynData->brake > 0)))
+		else if (chargeERSLight && (static_cast<int32_t>(carDynData->speed.speedInt) > ONE_FOOT_PER_SECOND) && ((carDynData->throttle == 0) || (carDynData->brake > 0)))
 		{
 			light.setState(CHARGE_ERS);
 		}
