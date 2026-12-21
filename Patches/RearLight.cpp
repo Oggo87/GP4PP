@@ -3,6 +3,8 @@
 #include "../Utils/CarDynamicData.h"
 #include "../Utils/PitLimiter.h"
 #include "../Utils/GP4Cars.h"
+#include "../Utils/GP4Device.h"
+#include "../Utils/D3DTypes.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include<vector>
 
@@ -25,12 +27,18 @@ namespace RearLight
 	DWORD rearLightFunctionAddress = 0x005108f4;
 	DWORD updateCarRainLightAddress = 0x0040b5f1;	// UpdateCarRainLight?(ESI = CarDynamicData), one car per tick from UpdateRoundRobinCar?
 	const BYTE updateCarRainLightBytes[] = { 0x53, 0x8b, 0x86, 0x40, 0x02, 0x00, 0x00 };	// push ebx; mov eax, [esi+0x240]
+	DWORD glareFlushCall = 0x0048d584;				// DrawCarRearLightGlows: call FlushQueuedStates before the glare draw
+	DWORD glareLightingRestoreCall = 0x0048d5ab;	// DrawCarRearLightGlows: QueueRenderState(D3DRS_LIGHTING, old value) after the draw
 
 	//Jump Back Addresses
 	DWORD rearLightFunctionJumpBackAddress = 0x005108f9;
 
 	//Function Addresses
 	DWORD IsRearLightOn = 0x00510778;	// IsCarRearLightOn?(ESI = CarDynamicData, EAX = car index): GP4's pit limiter blink, else its rain light
+	DWORD DeviceFlushQueuedStates = 0x0044d440;	// CGP4Device::FlushQueuedStates, __thiscall
+
+	typedef void(__thiscall* DeviceFlushQueuedStatesType)(BYTE*);
+	const DeviceFlushQueuedStatesType DeviceFlushQueuedStatesFunc = (DeviceFlushQueuedStatesType)DeviceFlushQueuedStates;
 
 	//Parameters
 	unsigned short maxBrakeValue = 0x4000;
@@ -67,6 +75,24 @@ namespace RearLight
 	std::mt19937 Blinker::rng(static_cast<unsigned>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
 	vector<RearLight> rearLights;		// one per car, sized with GP4's car count
+
+	DWORD glareSavedFog = 0;
+
+	// Glare fog fix: GP4 draws the glare with whatever fog state the previous draw left (on or off from frame to frame, so spray
+	// greys it at random). It is a light, drawn among effects GP4 draws without fog, so it is drawn without fog here, reflections included
+	void __fastcall glareFlushFunc(BYTE* device, void* /*edx*/)
+	{
+		DeviceGetRenderStateFunc(device, D3DRS_FOGENABLE, &glareSavedFog);
+		DeviceQueueRenderStateFunc(device, D3DRS_FOGENABLE, FALSE);
+		DeviceFlushQueuedStatesFunc(device);
+	}
+
+	// After the glare draw: GP4's own restore, then the fog state as it was, so what follows draws as in GP4
+	int __fastcall glareLightingRestoreFunc(BYTE* device, void* /*edx*/, DWORD state, DWORD value)
+	{
+		DeviceQueueRenderStateFunc(device, state, value);
+		return DeviceQueueRenderStateFunc(device, D3DRS_FOGENABLE, glareSavedFog);
+	}
 
 	// GP4's own rear light: steady on with its rain light, blinking in the pit lane while its limiter is on. The defaults describe it;
 	// any other setting hooks the light and GP4++ decides it alone
@@ -309,6 +335,18 @@ namespace RearLight
 		}
 
 		OutputGP4PPDebugString("Rain Light Fix : " + string(rainLightCode ? "Applied" : "Not applied"));
+
+		// Glare fog fix, always: the rear light glare is drawn without fog, instead of with whatever fog state the previous draw left
+		bool glareCalls = MemUtils::isCallTo(glareFlushCall, DeviceFlushQueuedStates)
+			&& MemUtils::isCallTo(glareLightingRestoreCall, DeviceQueueRenderState);
+
+		if (glareCalls)
+		{
+			MemUtils::injectFunctionCall(glareFlushCall, PtrToUlong(glareFlushFunc), VAR_NAME(glareFlushFunc));
+			MemUtils::injectFunctionCall(glareLightingRestoreCall, PtrToUlong(glareLightingRestoreFunc), VAR_NAME(glareLightingRestoreFunc));
+		}
+
+		OutputGP4PPDebugString("Rear Light Glare Fog Fix : " + string(glareCalls ? "Applied" : "Not applied"));
 
 		if (!differsFromGP4())
 		{
