@@ -7,7 +7,7 @@ This section contains settings to control the behaviour of the rear light(s). Al
 * [Pit Limiter](#Pit-Limiter)
 * [Charge ERS](#Charge-ERS)
 
-The default settings describe GP4's own rear light: on once the car's wheels have been wet (it then stays on for the rest of the session), and blinking in the pit lane while the pit lane speed limiter is on. With the default settings GP4's own rear light is used. As soon as any setting differs from the defaults, GP4++ controls the rear light entirely, following these settings only.
+The default settings describe GP4's own rear light: on while the car's wheels are wet, and blinking in the pit lane while the pit lane speed limiter is on. With the default settings GP4's own rear light is used. As soon as any setting differs from the defaults, GP4++ controls the rear light entirely, following these settings only.
 
 The blinking period is the time between the light turning on and turning off, so a period of 250ms gives 2 blinks per second (2Hz).
 
@@ -18,6 +18,8 @@ These settings allow to control the behaviour of the rear light in case of wet w
 ### WetWeather
 
 This setting enables the rear light to be turned on or off in case of wet track. The entry can be set to `true` / `false` or `1` / `0`.
+
+The light turns on once the track under the car is wet enough, and off again once it dries. In GP4 the light stayed on for the rest of the session, even after the track had dried: GP4++ always fixes this, whatever the settings. Drying is slow, so the light can stay on for several minutes after the rain stops.
 
 ### WetWetherBlinking
 

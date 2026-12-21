@@ -23,6 +23,8 @@ namespace RearLight
 
 	//Target Addresses
 	DWORD rearLightFunctionAddress = 0x005108f4;
+	DWORD updateCarRainLightAddress = 0x0040b5f1;	// UpdateCarRainLight?(ESI = CarDynamicData), one car per tick from UpdateRoundRobinCar?
+	const BYTE updateCarRainLightBytes[] = { 0x53, 0x8b, 0x86, 0x40, 0x02, 0x00, 0x00 };	// push ebx; mov eax, [esi+0x240]
 
 	//Jump Back Addresses
 	DWORD rearLightFunctionJumpBackAddress = 0x005108f9;
@@ -35,6 +37,8 @@ namespace RearLight
 	unsigned short minBrakeValue = 0x333;
 	const int32_t ONE_FOOT_PER_SECOND = 0x400000;	// CarDynamicData speed units
 	const int GP4_BLINK_PERIOD_MS = 67;		// GP4's pit limiter blink: 4 frames on, 4 off, ~67 ms each at 60 fps
+	const uint8_t RAIN_LIGHT_ON_WATER = 0x30;	// GP4's rain light threshold on wheel 0's water (UpdateCarRainLight?)
+	const uint8_t RAIN_LIGHT_OFF_WATER = 0x24;	// one wetting step lower, so the light does not flicker around the threshold
 
 	//Data Variables
 	unsigned int rearLightOn = 0;
@@ -72,9 +76,35 @@ namespace RearLight
 			!pitLimiterLight || !RearLight::pitLimiterBlinking || RearLight::pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS;
 	}
 
+	// GP4's rain light, fixed: GP4 sets it (and the teammate's) at its wheel water threshold and never clears it until the next session.
+	// Now each car's own wheel 0 water sets it, and it is cleared again once the track under the car dries
+	void updateRainLight(CarDynamicData* carDynData)
+	{
+		uint8_t water = static_cast<uint8_t>(carDynData->wheelWater & 0xFF);
+
+		if (water >= RAIN_LIGHT_ON_WATER)
+		{
+			carDynData->flags_0x230.rainLightOn = 1;
+		}
+		else if (water < RAIN_LIGHT_OFF_WATER)
+		{
+			carDynData->flags_0x230.rainLightOn = 0;
+		}
+	}
+
+	__declspec(naked) void updateCarRainLightFunction()
+	{
+		__asm pushad
+		__asm push ESI
+		__asm call updateRainLight
+		__asm add ESP, 4
+		__asm popad
+		__asm ret
+	}
+
 	int calcRearLightState(unsigned int car, CarDynamicData* carDynData)
 	{
-		// GP4's rain light (IsCarRainLightOn?): set once a car's wheels are wet, kept for the rest of the session
+		// GP4's rain light (IsCarRainLightOn?): on while the car's wheels are wet (with GP4++'s fix)
 		bool wet = carDynData->flags_0x230.rainLightOn;
 
 		// Only if GP4's car is not one of the cars read at load: GP4's rain light
@@ -270,8 +300,19 @@ namespace RearLight
 
 	void ApplyPatches()
 	{
+		// Rain light fix, always: GP4's rain light turns off again once the track under the car dries
+		bool rainLightCode = MemUtils::bytesMatch(updateCarRainLightAddress, updateCarRainLightBytes);
+
+		if (rainLightCode)
+		{
+			MemUtils::rerouteFunction(updateCarRainLightAddress, PtrToUlong(updateCarRainLightFunction), VAR_NAME(updateCarRainLightFunction));
+		}
+
+		OutputGP4PPDebugString("Rain Light Fix : " + string(rainLightCode ? "Applied" : "Not applied"));
+
 		if (!differsFromGP4())
 		{
+			OutputGP4PPDebugString("Rear Light patch : Not needed (settings match GP4)");
 			return;
 		}
 
