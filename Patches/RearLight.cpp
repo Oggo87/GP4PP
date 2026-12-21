@@ -5,7 +5,9 @@
 #include "../Utils/GP4Cars.h"
 #include "../Utils/GP4Device.h"
 #include "../Utils/D3DTypes.h"
+#include "../Utils/BGRA.h"
 #include "../GP4MemLib/GP4MemLib.h"
+#include<algorithm>
 #include<vector>
 
 using namespace GP4MemLib;
@@ -29,9 +31,15 @@ namespace RearLight
 	const BYTE updateCarRainLightBytes[] = { 0x53, 0x8b, 0x86, 0x40, 0x02, 0x00, 0x00 };	// push ebx; mov eax, [esi+0x240]
 	DWORD glareFlushCall = 0x0048d584;				// DrawCarRearLightGlows: call FlushQueuedStates before the glare draw
 	DWORD glareLightingRestoreCall = 0x0048d5ab;	// DrawCarRearLightGlows: QueueRenderState(D3DRS_LIGHTING, old value) after the draw
+	DWORD glareColourAddress = 0x0048cf03;			// DrawCarRearLightGlows: fld [esp+0x1c]; mov edi, eax; shl edi, 24; or edi, 0xffffff (vertex colour)
+	const BYTE glareColourBytes[] = { 0xd9, 0x44, 0x24, 0x1c, 0x8b, 0xf8, 0xc1, 0xe7, 0x18, 0x81, 0xcf, 0xff, 0xff, 0xff, 0x00 };
+	DWORD glareSizeAddress = 0x0048cf5d;			// DrawCarRearLightGlows: fadd [0.2]; fstp [esp+0x18] (quad half-size w + 0.2)
+	const BYTE glareSizeBytes[] = { 0xd8, 0x05, 0xdc, 0x04, 0x5f, 0x00, 0xd9, 0x5c, 0x24, 0x18 };
 
 	//Jump Back Addresses
 	DWORD rearLightFunctionJumpBackAddress = 0x005108f9;
+	DWORD glareColourJumpBack = 0x0048cf12;
+	DWORD glareSizeJumpBack = 0x0048cf67;
 
 	//Function Addresses
 	DWORD IsRearLightOn = 0x00510778;	// IsCarRearLightOn?(ESI = CarDynamicData, EAX = car index): GP4's pit limiter blink, else its rain light
@@ -78,12 +86,67 @@ namespace RearLight
 
 	DWORD glareSavedFog = 0;
 
+	// Glare settings: colour per light, size per light, intensity per state. The defaults are GP4's own glare
+	const DWORD D3DTOP_SELECTARG2 = 3;
+	const DWORD D3DTOP_MODULATE = 4;
+	const float GP4_GLARE_SIZE_OFFSET = 0.2f;	// GP4's quad half-size w + 0.2
+
+	bool glareColourSet = false;
+	BGRA glareColour;
+	float glareSize = 1.0f;
+	float glareIntensity[CHARGE_ERS + 1] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };	// per REAR_LIGHT_STATE
+
+	bool glareDiffersFromGP4()
+	{
+		return glareColourSet || glareSize != 1.0f ||
+			std::any_of(std::begin(glareIntensity), std::end(glareIntensity), [](float intensity) { return intensity != 1.0f; });
+	}
+
+	// The glare's vertex colour: GP4's alpha times the intensity of the car's state, the set colour or GP4's white
+	DWORD __cdecl glareVertexColour(DWORD car, DWORD alpha)
+	{
+		float intensity = (car < rearLights.size()) ? glareIntensity[rearLights[car].getState()] : 1.0f;
+		DWORD a = static_cast<DWORD>((std::min)(255.0f, alpha * intensity));
+		DWORD rgb = glareColourSet ? (glareColour.getColour() & 0xffffff) : 0xffffff;
+
+		return (a << 24) | rgb;
+	}
+
+	// Replaces GP4's vertex colour build: EAX = GP4's alpha (0..255), the glare's lod entry (car index first) at [esp+0x2c];
+	// the FPU stack is empty here, so C++ can be called
+	__declspec(naked) void glareColourFunction()
+	{
+		__asm mov ecx, [esp + 0x2c]
+		__asm push eax
+		__asm push dword ptr [ecx]
+		__asm call glareVertexColour
+		__asm add esp, 8
+		__asm mov edi, eax
+		__asm fld dword ptr [esp + 0x1c]	// GP4's next instruction, moved here
+		__asm jmp glareColourJumpBack
+	}
+
+	// Replaces GP4's half-size store: ST0 = w, half-size = (w + 0.2) * GlareSize
+	__declspec(naked) void glareSizeFunction()
+	{
+		__asm fadd GP4_GLARE_SIZE_OFFSET
+		__asm fmul glareSize
+		__asm fstp dword ptr [esp + 0x18]
+		__asm jmp glareSizeJumpBack
+	}
+
 	// Glare fog fix: GP4 draws the glare with whatever fog state the previous draw left (on or off from frame to frame, so spray
 	// greys it at random). It is a light, drawn among effects GP4 draws without fog, so it is drawn without fog here, reflections included
 	void __fastcall glareFlushFunc(BYTE* device, void* /*edx*/)
 	{
 		DeviceGetRenderStateFunc(device, D3DRS_FOGENABLE, &glareSavedFog);
 		DeviceQueueRenderStateFunc(device, D3DRS_FOGENABLE, FALSE);
+
+		if (glareColourSet)
+		{
+			DeviceQueueTextureStageStateFunc(device, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);	// colour from the vertices, shape from the texture's alpha
+		}
+
 		DeviceFlushQueuedStatesFunc(device);
 	}
 
@@ -91,6 +154,12 @@ namespace RearLight
 	int __fastcall glareLightingRestoreFunc(BYTE* device, void* /*edx*/, DWORD state, DWORD value)
 	{
 		DeviceQueueRenderStateFunc(device, state, value);
+
+		if (glareColourSet)
+		{
+			DeviceQueueTextureStageStateFunc(device, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);	// GP4's own, as it set it
+		}
+
 		return DeviceQueueRenderStateFunc(device, D3DRS_FOGENABLE, glareSavedFog);
 	}
 
@@ -99,7 +168,7 @@ namespace RearLight
 	bool differsFromGP4()
 	{
 		return !wetWeatherLight || RearLight::wetWeatherBlinking || brakeLight || chargeERSLight ||
-			!pitLimiterLight || !RearLight::pitLimiterBlinking || RearLight::pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS;
+			!pitLimiterLight || !RearLight::pitLimiterBlinking || RearLight::pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS || glareDiffersFromGP4();
 	}
 
 	// GP4's rain light, fixed: GP4 sets it (and the teammate's) at its wheel water threshold and never clears it until the next session.
@@ -320,6 +389,44 @@ namespace RearLight
 				OutputGP4PPDebugString("Rear Light - Charge ERS Period : " + to_string(RearLight::chargeERSPeriodMs) + " ms");
 			}
 		}
+
+		// Glare colour: 0-255 BGR, empty = the colour of GP4's brakeglow.tex
+		try
+		{
+			vector<short> values = iniSettings["RearLight"]["GlareColour"].getVectorAs<short>();
+
+			if (values.size() >= 3)
+			{
+				glareColour = BGRA(values[0], values[1], values[2], 0);
+				glareColourSet = true;
+			}
+		}
+		catch (exception ex) {}
+
+		OutputGP4PPDebugString("Rear Light - Glare Colour : " + (glareColourSet ? to_string(glareColour.getB()) + ", " + to_string(glareColour.getG()) + ", " + to_string(glareColour.getR()) + " (BGR)" : string("GP4's")));
+
+		// Glare size and intensities: multipliers of GP4's own, values of 0 or less ignored
+		auto readMultiplier = [&](const string& key, float& value)
+		{
+			try
+			{
+				float read = iniSettings["RearLight"][key].getAs<float>();
+
+				if (read > 0.0f)
+				{
+					value = read;
+				}
+			}
+			catch (exception ex) {}
+
+			OutputGP4PPDebugString("Rear Light - " + key + " : " + to_string(value));
+		};
+
+		readMultiplier("GlareSize", glareSize);
+		readMultiplier("WetWeatherGlareIntensity", glareIntensity[WET]);
+		readMultiplier("BrakeGlareIntensity", glareIntensity[BRAKE]);
+		readMultiplier("PitLimiterGlareIntensity", glareIntensity[PIT_LIMITER]);
+		readMultiplier("ChargeERSGlareIntensity", glareIntensity[CHARGE_ERS]);
 	}
 
 
@@ -365,5 +472,25 @@ namespace RearLight
 		}
 
 		OutputGP4PPDebugString("Rear Light patch : " + string(rearLightCall ? "Applied" : "Not applied"));
+
+		// Glare colour, size and intensity per state: needs GP4++'s rear light states and the glare fog fix hooks (colour mode)
+		if (glareDiffersFromGP4())
+		{
+			bool glareCode = rearLightCall && glareCalls
+				&& MemUtils::bytesMatch(glareColourAddress, glareColourBytes)
+				&& MemUtils::bytesMatch(glareSizeAddress, glareSizeBytes);
+
+			if (glareCode)
+			{
+				MemUtils::rerouteFunction(glareColourAddress, PtrToUlong(glareColourFunction), sizeof(glareColourBytes), VAR_NAME(glareColourFunction));
+				MemUtils::rerouteFunction(glareSizeAddress, PtrToUlong(glareSizeFunction), sizeof(glareSizeBytes), VAR_NAME(glareSizeFunction));
+			}
+			else
+			{
+				glareColourSet = false;		// GP4's own glare, so the colour mode is not switched either
+			}
+
+			OutputGP4PPDebugString("Rear Light Glare patch : " + string(glareCode ? "Applied" : "Not applied"));
+		}
 	}
 }

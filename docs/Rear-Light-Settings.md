@@ -7,6 +7,8 @@ This section contains settings to control the behaviour of the rear light(s). Al
 * [Pit Limiter](#Pit-Limiter)
 * [Charge ERS](#Charge-ERS)
 
+The [Glare](#Glare) settings control the glow drawn around the rear light while it is on.
+
 The default settings describe GP4's own rear light: on while the car's wheels are wet, and blinking in the pit lane while the pit lane speed limiter is on. With the default settings GP4's own rear light is used. As soon as any setting differs from the defaults, GP4++ controls the rear light entirely, following these settings only.
 
 The blinking period is the time between the light turning on and turning off, so a period of 250ms gives 2 blinks per second (2Hz).
@@ -106,4 +108,31 @@ Example - Rear light on while simulating ERS charging, blinking, with a period o
 ChargeERS = true
 ChargeERSBlinking = true
 ChargeERSPeriod = 500
+```
+
+## Glare
+
+These settings control the glare, the glow GP4 draws around the rear light while it is on. GP4 makes the glare larger and stronger in fog and fades it with distance; these settings scale GP4's own values. The defaults are GP4's own glare.
+
+### GlareColour
+
+This setting controls the colour of the glare, in `0-255 BGR` format, like the visor and LCD colours. When it is empty (default), the glare has the colour of GP4's `brakeglow.tex` texture. When a colour is set, the texture only gives the glare its shape, so any colour can be used. GP4's own red is `0, 57, 255`.
+
+### GlareSize
+
+This setting multiplies the size of the glare: `1.0` (default) is GP4's own size, `0.5` is half as large, `2.0` is twice as large. Values of 0 or less are ignored and `1.0` is used instead.
+
+### WetWeatherGlareIntensity, BrakeGlareIntensity, PitLimiterGlareIntensity, ChargeERSGlareIntensity
+
+These settings multiply the intensity of the glare while the rear light is on for each state: `1.0` (default) is GP4's own intensity, `0.5` is half as strong, `2.0` is twice as strong (the glare cannot be more than fully opaque). Values of 0 or less are ignored and `1.0` is used instead.
+
+Example - White glare, half as strong in the wet and twice as strong when braking
+
+```ini
+[RearLight]
+WetWeather = true
+Brake = true
+GlareColour = 255, 255, 255
+WetWeatherGlareIntensity = 0.5
+BrakeGlareIntensity = 2.0
 ```

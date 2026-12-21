@@ -17,6 +17,7 @@
     * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
     * Fixed the rear light staying on for the rest of the session once a car's wheels had been wet: it now turns off again once the track under the car dries, and each car follows its own wheels instead of also lighting its teammate's light
     * Fixed the rear light glare being drawn with or without fog depending on what was drawn before it, so spray greyed distant glares on some frames and not others: it is now always drawn without fog, in wet track reflections too
+    * Added options to set the rear light glare colour and size, and its intensity for each rear light state. See [Rear Light Settings](Rear-Light-Settings.md#Glare) for more details
     * The rear light settings now take over GP4's rear light entirely as soon as any setting differs from the defaults, which describe GP4's own rear light. `PitLimiter` now follows GP4's pit lane speed limiter for every car, and is enabled by default, blinking with a 67ms period as in GP4. See [Rear Light Settings](Rear-Light-Settings.md#Pit-Limiter) for more details
 
 * 2.3.1

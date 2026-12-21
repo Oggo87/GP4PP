@@ -164,6 +164,11 @@ namespace RearLight
 			}
 		}
 
+		REAR_LIGHT_STATE getState() const
+		{
+			return currentState;
+		}
+
 		bool update()
 		{
 			if (blinker.isEnabled())
