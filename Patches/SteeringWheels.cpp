@@ -3436,12 +3436,12 @@ namespace SteeringWheels
 		DeviceQueueRenderStateFunc(device, D3DRS_TEXTUREFACTOR, textureFactor);
 	}
 
-	void __fastcall cockpitFirstPassDrawFunc(BYTE* mesh, void* /*edx*/, int objectIndex, void* matrix, char flag)
-	{
-		// original call
-		drawMeshObject(mesh, objectIndex, matrix, flag);
+	// GP4's cockpit render states (set before DrawMeshes) that the advanced car shader changes and the cockpit shader never sets
+	const DWORD cockpitRenderStates[] = { D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_FOGENABLE, D3DRS_LIGHTING,
+		D3DRS_NORMALIZENORMALS, D3DRS_LOCALVIEWER, D3DRS_TEXTUREFACTOR };
 
-		BYTE* cockpit = drawMeshesCockpit;
+	void drawCockpitShadowPass(BYTE* cockpit, BYTE* mesh)
+	{
 		BYTE* advancedShader = GetShaderFunc(ADVANCED_CAR_SHADER);
 
 		// Right after the unlit objects of the wheel, before GP4 draws the lit ones over them
@@ -3490,6 +3490,36 @@ namespace SteeringWheels
 		for (DWORD i = 0; i < numObjects; i++)
 		{
 			SetObjectVisibleFunc(mesh, drawn[i] ? 1 : 0, (int)i);
+		}
+	}
+
+	void __fastcall cockpitFirstPassDrawFunc(BYTE* mesh, void* /*edx*/, int objectIndex, void* matrix, char flag)
+	{
+		BYTE* cockpit = drawMeshesCockpit;
+		BYTE* device = cockpit != NULL ? MemUtils::field<BYTE*>(cockpit, COCKPIT_DEVICE) : NULL;
+		bool wheelMesh = device != NULL && mesh == MemUtils::field<BYTE*>(cockpit, COCKPIT_WHEEL_MESH);
+		DWORD savedStates[_countof(cockpitRenderStates)] = {};
+
+		if (wheelMesh)
+		{
+			for (size_t i = 0; i < _countof(cockpitRenderStates); i++)
+			{
+				DeviceGetRenderStateFunc(device, cockpitRenderStates[i], &savedStates[i]);
+			}
+		}
+
+		// original call
+		drawMeshObject(mesh, objectIndex, matrix, flag);
+
+		drawCockpitShadowPass(cockpit, mesh);
+
+		// The lit pass, the warning objects and the LCD are drawn with the states GP4 set for the cockpit, not the advanced car shader's
+		if (wheelMesh)
+		{
+			for (size_t i = 0; i < _countof(cockpitRenderStates); i++)
+			{
+				DeviceQueueRenderStateFunc(device, cockpitRenderStates[i], savedStates[i]);
+			}
 		}
 	}
 
@@ -4801,9 +4831,10 @@ namespace SteeringWheels
 				MemUtils::injectFunctionCall(lcdDrawCall, PtrToUlong(lcdDrawFunc), VAR_NAME(lcdDrawFunc));
 
 				// Advanced car shader: GP4 applies it to the whole wheel, the mesh loading puts the lit objects back on the cockpit shader
+				// Only with the first pass hook, which puts GP4's cockpit render states back after the wheel
 				if (advancedCarShader)
 				{
-					if (MemUtils::bytesMatch(cockpitWheelShaderPush, cockpitWheelShaderPushBytes))
+					if (cockpitShadowPatched && MemUtils::bytesMatch(cockpitWheelShaderPush, cockpitWheelShaderPushBytes))
 					{
 						MemUtils::patchValue(cockpitWheelShaderPush + 1, ADVANCED_CAR_SHADER);
 
