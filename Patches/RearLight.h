@@ -1,6 +1,7 @@
 #pragma once
 #include "../IniLib/IniLib.h"
 #include<chrono>
+#include<cstdint>
 #include<random>
 
 
@@ -16,6 +17,69 @@ namespace RearLight
 		PIT_LIMITER,
 		CHARGE_ERS
 
+	};
+
+	const uint32_t ERS_ON_DELAY_MS = 100;	// ERS charging condition held this long before the light shows it
+	const uint32_t ERS_HOLD_MS = 300;		// and kept this long after it ends
+
+	// A condition turned into a steady on / off: on once it has held onDelayMs, off holdMs after it ends, on a clock that stops
+	// while the game is paused (GP4's race clock). The clock going back to an earlier time (a new session) resets it
+	class DelayedSwitch
+	{
+	private:
+		uint32_t onDelayMs;
+		uint32_t holdMs;
+		uint32_t lastClock = 0;
+		bool conditionMet = false;
+		uint32_t metSince = 0;
+		uint32_t lastMet = 0;
+		bool on = false;
+
+	public:
+
+		DelayedSwitch(uint32_t onDelayMilliseconds, uint32_t holdMilliseconds)
+		{
+			onDelayMs = onDelayMilliseconds;
+			holdMs = holdMilliseconds;
+		}
+
+		bool update(bool condition, uint32_t clockMs)
+		{
+			if (clockMs < lastClock)
+			{
+				conditionMet = false;
+				on = false;
+			}
+
+			lastClock = clockMs;
+
+			if (condition)
+			{
+				if (!conditionMet)
+				{
+					conditionMet = true;
+					metSince = clockMs;
+				}
+
+				lastMet = clockMs;
+
+				if (!on && clockMs - metSince >= onDelayMs)
+				{
+					on = true;
+				}
+			}
+			else
+			{
+				conditionMet = false;
+
+				if (on && clockMs - lastMet > holdMs)
+				{
+					on = false;
+				}
+			}
+
+			return on;
+		}
 	};
 
 	class Blinker
@@ -96,6 +160,7 @@ namespace RearLight
 		REAR_LIGHT_STATE currentState;
 		Blinker blinker;
 		bool lightOn;
+		DelayedSwitch chargingERS{ ERS_ON_DELAY_MS, ERS_HOLD_MS };	// ERS charging, smoothed so single-tick lifts and shift cuts do not flicker it
 
 	public:
 
@@ -162,6 +227,11 @@ namespace RearLight
 					break;
 				}
 			}
+		}
+
+		bool updateChargingERS(bool condition, uint32_t raceClockMs)
+		{
+			return chargingERS.update(condition, raceClockMs);
 		}
 
 		REAR_LIGHT_STATE getState() const

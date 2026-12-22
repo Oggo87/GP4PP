@@ -87,7 +87,7 @@ PitLimiterPeriod = 500
 
 ## Charge ERS
 
-These settings allow to control the behaviour of the rear light while simulating the charging of the ERS battery. ERS charging systems are very complex, so a simple simulation is used here, based on the car's speed, throttle and braking inputs.
+These settings allow to control the behaviour of the rear light while simulating the charging of the ERS battery. ERS charging systems are very complex, so a simple simulation is used here, based on how GP4 drives the car: above 80 km/h, the car is charging while braking, below 75% throttle, slowing down, or flat out in top gear at the end of a long straight, once its speed stops rising. The light comes on once the car has been charging for a moment and stays on briefly after it stops, so it shows as steady periods into and through corners and at the end of long straights, roughly a third of a lap, rather than as short flickers.
 
 ### ChargeERS
 

@@ -52,6 +52,13 @@ namespace RearLight
 	unsigned short maxBrakeValue = 0x4000;
 	unsigned short minBrakeValue = 0x333;
 	const int32_t ONE_FOOT_PER_SECOND = 0x400000;	// CarDynamicData speed units
+	const DWORD RACE_CLOCK_MS = 0x0066d814;			// g_raceClockMs: GP4's race clock, stops while paused
+
+	// ERS charging, from GP4's own driving (measured over 3 laps, 3 AI cars: on about a third of the lap, in 7..9 periods of about 3 s)
+	const int32_t ERS_MIN_SPEED = static_cast<int32_t>(80 / 1.09728 * ONE_FOOT_PER_SECOND);	// 80 km/h
+	const uint16_t FULL_THROTTLE = 0x4000;
+	const uint16_t ERS_PARTIAL_THROTTLE = 0x3000;	// below 75% throttle
+	const int16_t ERS_FLAT_SPEED_DELTA = 2;			// full throttle in top gear, speed no longer rising: end of a straight
 	const int GP4_BLINK_PERIOD_MS = 67;		// GP4's pit limiter blink: 4 frames on, 4 off, ~67 ms each at 60 fps
 	const uint8_t RAIN_LIGHT_ON_WATER = 0x30;	// GP4's rain light threshold on wheel 0's water (UpdateCarRainLight?)
 	const uint8_t RAIN_LIGHT_OFF_WATER = 0x24;	// one wetting step lower, so the light does not flicker around the threshold
@@ -197,6 +204,15 @@ namespace RearLight
 		__asm ret
 	}
 
+	// ERS charging condition, from GP4's own driving: above 80 km/h and braking, below 75% throttle, slowing, or flat out in top gear
+	// with the speed no longer rising (end of a straight). RearLight smooths it on the race clock
+	bool isChargingConditionERS(CarDynamicData* carDynData)
+	{
+		return static_cast<int32_t>(carDynData->speed.speedInt) > ERS_MIN_SPEED &&
+			(carDynData->brake > 0 || carDynData->throttle < ERS_PARTIAL_THROTTLE || carDynData->speedDelta < 0 ||
+				(carDynData->throttle >= FULL_THROTTLE && carDynData->gear == carDynData->numGears && carDynData->speedDelta <= ERS_FLAT_SPEED_DELTA));
+	}
+
 	int calcRearLightState(unsigned int car, CarDynamicData* carDynData)
 	{
 		// GP4's rain light (IsCarRainLightOn?): on while the car's wheels are wet (with GP4++'s fix)
@@ -210,6 +226,10 @@ namespace RearLight
 
 		RearLight& light = rearLights[car];
 
+		// Before the priority chain, so the ERS timing keeps running while a higher state shows
+		bool chargingERS = chargeERSLight &&
+			light.updateChargingERS(isChargingConditionERS(carDynData), MemUtils::addressToValue<DWORD>(RACE_CLOCK_MS));
+
 		if (brakeLight && (carDynData->brake > minBrakeValue))
 		{
 			light.setState(BRAKE);
@@ -218,8 +238,7 @@ namespace RearLight
 		{
 			light.setState(PIT_LIMITER);
 		}
-		// charging when speed > 1ft/s (~1km/h) and either throttle not pressed or brake pressed
-		else if (chargeERSLight && (static_cast<int32_t>(carDynData->speed.speedInt) > ONE_FOOT_PER_SECOND) && ((carDynData->throttle == 0) || (carDynData->brake > 0)))
+		else if (chargingERS)
 		{
 			light.setState(CHARGE_ERS);
 		}
