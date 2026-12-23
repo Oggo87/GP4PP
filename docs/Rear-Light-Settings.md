@@ -7,11 +7,35 @@ This section contains settings to control the behaviour of the rear light(s). Al
 * [Pit Limiter](#Pit-Limiter)
 * [Charge ERS](#Charge-ERS)
 
-The [Glare](#Glare) settings control the glow drawn around the rear light while it is on.
+The [Running Light](#Running-Light) keeps the rear light on at a lower intensity when none of these states is on. The [Glare](#Glare) settings control the glow drawn around the rear light while it is on.
 
 The default settings describe GP4's own rear light: on while the car's wheels are wet, and blinking in the pit lane while the pit lane speed limiter is on. With the default settings GP4's own rear light is used. As soon as any setting differs from the defaults, GP4++ controls the rear light entirely, following these settings only.
 
 The blinking period is the time between the light turning on and turning off, so a period of 250ms gives 2 blinks per second (2Hz).
+
+## Running Light
+
+These settings add a running light: a rear light that is always on at a lower intensity, which the states above raise to their own intensity. Like a real running light, it usually doubles as the brake light.
+
+The running light never blinks: while it is enabled, a blinking state alternates between its own glare intensity and the running light's, instead of between on and off. GP4's rear light object is either lit or not, so with the running light enabled the light itself stays lit and only its [Glare](#Glare) shows the blinking and the different intensities.
+
+### RunningLight
+
+This setting enables the running light. The entry can be set to `true` / `false` or `1` / `0`. Default is `false`, as GP4 has no running light.
+
+### RunningLightGlareIntensity
+
+This setting multiplies the intensity of the glare while only the running light is on, as the other [glare intensities](#WetWeatherGlareIntensity-BrakeGlareIntensity-PitLimiterGlareIntensity-ChargeERSGlareIntensity) do. Default is `0.3`. Values of 0 or less are ignored and `0.3` is used instead.
+
+Example - Running light at 30% of GP4's glare intensity, doubling as the brake light at full intensity
+
+```ini
+[RearLight]
+RunningLight = true
+RunningLightGlareIntensity = 0.3
+Brake = true
+BrakeGlareIntensity = 1.0
+```
 
 ## Wet Weather
 

@@ -15,7 +15,9 @@ namespace RearLight
 		WET,
 		BRAKE,
 		PIT_LIMITER,
-		CHARGE_ERS
+		CHARGE_ERS,
+		RUNNING,		// glare only: lit by the running light alone, no other state on or a blink in its off phase
+		NUM_REAR_LIGHT_STATES
 
 	};
 
@@ -160,6 +162,7 @@ namespace RearLight
 		REAR_LIGHT_STATE currentState;
 		Blinker blinker;
 		bool lightOn;
+		bool runningOnly = false;	// lit by the running light alone
 		DelayedSwitch chargingERS{ ERS_ON_DELAY_MS, ERS_HOLD_MS };	// ERS charging, smoothed so single-tick lifts and shift cuts do not flicker it
 
 	public:
@@ -170,6 +173,7 @@ namespace RearLight
 		static int pitLimiterPeriodMs;
 		static bool chargeERSBlinking;
 		static int chargeERSPeriodMs;
+		static bool runningLight;
 
 		RearLight()
 		{
@@ -239,6 +243,12 @@ namespace RearLight
 			return currentState;
 		}
 
+		// The state the glare shows: the running light's when it alone lights the light
+		REAR_LIGHT_STATE getGlareState() const
+		{
+			return runningOnly ? RUNNING : currentState;
+		}
+
 		bool update()
 		{
 			if (blinker.isEnabled())
@@ -246,7 +256,10 @@ namespace RearLight
 				lightOn = blinker.tick();
 			}
 
-			return lightOn;
+			// The running light never blinks: the light stays on at its intensity when no state lights it, blinks' off phases included
+			runningOnly = !lightOn && runningLight;
+
+			return lightOn || runningLight;
 		}
 	};
 

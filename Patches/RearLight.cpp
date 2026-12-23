@@ -86,6 +86,8 @@ namespace RearLight
 	bool RearLight::chargeERSBlinking = true;
 	int RearLight::chargeERSPeriodMs = 500;
 
+	bool RearLight::runningLight = false;	// GP4 has none
+
 	//static Random Number Generator for random time offsets
 	std::mt19937 Blinker::rng(static_cast<unsigned>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
@@ -101,18 +103,19 @@ namespace RearLight
 	bool glareColourSet = false;
 	BGRA glareColour;
 	float glareSize = 1.0f;
-	float glareIntensity[CHARGE_ERS + 1] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };	// per REAR_LIGHT_STATE
+	float glareIntensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
 
+	// The running light's intensity only counts with the running light on, its default is not GP4's
 	bool glareDiffersFromGP4()
 	{
-		return glareColourSet || glareSize != 1.0f ||
-			std::any_of(std::begin(glareIntensity), std::end(glareIntensity), [](float intensity) { return intensity != 1.0f; });
+		return glareColourSet || glareSize != 1.0f || (RearLight::runningLight && glareIntensity[RUNNING] != 1.0f) ||
+			std::any_of(std::begin(glareIntensity), std::begin(glareIntensity) + RUNNING, [](float intensity) { return intensity != 1.0f; });
 	}
 
 	// The glare's vertex colour: GP4's alpha times the intensity of the car's state, the set colour or GP4's white
 	DWORD __cdecl glareVertexColour(DWORD car, DWORD alpha)
 	{
-		float intensity = (car < rearLights.size()) ? glareIntensity[rearLights[car].getState()] : 1.0f;
+		float intensity = (car < rearLights.size()) ? glareIntensity[rearLights[car].getGlareState()] : 1.0f;
 		DWORD a = static_cast<DWORD>((std::min)(255.0f, alpha * intensity));
 		DWORD rgb = glareColourSet ? (glareColour.getColour() & 0xffffff) : 0xffffff;
 
@@ -174,7 +177,7 @@ namespace RearLight
 	// any other setting hooks the light and GP4++ decides it alone
 	bool differsFromGP4()
 	{
-		return !wetWeatherLight || RearLight::wetWeatherBlinking || brakeLight || chargeERSLight ||
+		return !wetWeatherLight || RearLight::wetWeatherBlinking || brakeLight || chargeERSLight || RearLight::runningLight ||
 			!pitLimiterLight || !RearLight::pitLimiterBlinking || RearLight::pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS || glareDiffersFromGP4();
 	}
 
@@ -275,6 +278,15 @@ namespace RearLight
 	{
 		//Utility string builder
 		std::ostringstream messageBuilder;
+
+		// Running light: always on at a lower intensity, the states raise it
+		try
+		{
+			RearLight::runningLight = iniSettings["RearLight"]["RunningLight"].getAs<bool>();
+		}
+		catch (exception ex) {}
+
+		OutputGP4PPDebugString("Rear Light - Running Light : " + string(RearLight::runningLight ? "Enabled" : "Disabled"));
 
 		//Wet weather rear light
 		try
@@ -446,6 +458,7 @@ namespace RearLight
 		readMultiplier("BrakeGlareIntensity", glareIntensity[BRAKE]);
 		readMultiplier("PitLimiterGlareIntensity", glareIntensity[PIT_LIMITER]);
 		readMultiplier("ChargeERSGlareIntensity", glareIntensity[CHARGE_ERS]);
+		readMultiplier("RunningLightGlareIntensity", glareIntensity[RUNNING]);
 	}
 
 
