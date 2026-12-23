@@ -243,8 +243,8 @@ namespace RearLight
 			return currentState;
 		}
 
-		// The state the glare shows: the running light's when it alone lights the light
-		REAR_LIGHT_STATE getGlareState() const
+		// The state the glare and the lamp show: the running light's when it alone lights the light
+		REAR_LIGHT_STATE getShownState() const
 		{
 			return runningOnly ? RUNNING : currentState;
 		}

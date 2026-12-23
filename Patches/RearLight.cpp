@@ -4,6 +4,7 @@
 #include "../Utils/PitLimiter.h"
 #include "../Utils/GP4Cars.h"
 #include "../Utils/GP4Device.h"
+#include "../Utils/GP4Mesh.h"
 #include "../Utils/D3DTypes.h"
 #include "../Utils/BGRA.h"
 #include "../GP4MemLib/GP4MemLib.h"
@@ -66,8 +67,6 @@ namespace RearLight
 	//Data Variables
 	unsigned int rearLightOn = 0;
 
-	unsigned int carIndex = 0;
-
 	DWORD carDynDataAddress = 0;
 
 	/*
@@ -95,7 +94,7 @@ namespace RearLight
 
 	DWORD glareSavedFog = 0;
 
-	// Glare settings: colour per light, size per light, intensity per state. The defaults are GP4's own glare
+	// Glare settings: colour per light, size per light. The defaults are GP4's own glare
 	const DWORD D3DTOP_SELECTARG2 = 3;
 	const DWORD D3DTOP_MODULATE = 4;
 	const float GP4_GLARE_SIZE_OFFSET = 0.2f;	// GP4's quad half-size w + 0.2
@@ -103,19 +102,32 @@ namespace RearLight
 	bool glareColourSet = false;
 	BGRA glareColour;
 	float glareSize = 1.0f;
-	float glareIntensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
+
+	// Intensity per state, of the glare (multiplier of GP4's) and of the lamp (the same, up to GP4's full brightness)
+	float lightIntensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
+
+	// The lamp: GP4 draws rear_light_on with an emissive material, so both car shaders use its object's glow value,
+	// TEXTUREFACTOR grey = (1 - value) * 255. GP4 writes that value for the brake glows only, so the lamp is always at full
+	const DWORD CAR_REAR_LIGHT_OBJECT = 0x49a8;	// rearLightObjectIndex_0x49a8, looked up in LOD 0 and used by GP4 for every LOD
+	const int REAR_LIGHT_LODS = 4;				// SetupPartForDraw? draws the lamp below LOD 4
+	const char* REAR_LIGHT_OBJECT_NAME = "rear_light_on";
 
 	// The running light's intensity only counts with the running light on, its default is not GP4's
+	bool intensityDiffersFromGP4()
+	{
+		return (RearLight::runningLight && lightIntensity[RUNNING] != 1.0f) ||
+			std::any_of(std::begin(lightIntensity), std::begin(lightIntensity) + RUNNING, [](float intensity) { return intensity != 1.0f; });
+	}
+
 	bool glareDiffersFromGP4()
 	{
-		return glareColourSet || glareSize != 1.0f || (RearLight::runningLight && glareIntensity[RUNNING] != 1.0f) ||
-			std::any_of(std::begin(glareIntensity), std::begin(glareIntensity) + RUNNING, [](float intensity) { return intensity != 1.0f; });
+		return glareColourSet || glareSize != 1.0f || intensityDiffersFromGP4();
 	}
 
 	// The glare's vertex colour: GP4's alpha times the intensity of the car's state, the set colour or GP4's white
 	DWORD __cdecl glareVertexColour(DWORD car, DWORD alpha)
 	{
-		float intensity = (car < rearLights.size()) ? glareIntensity[rearLights[car].getGlareState()] : 1.0f;
+		float intensity = (car < rearLights.size()) ? lightIntensity[rearLights[car].getShownState()] : 1.0f;
 		DWORD a = static_cast<DWORD>((std::min)(255.0f, alpha * intensity));
 		DWORD rgb = glareColourSet ? (glareColour.getColour() & 0xffffff) : 0xffffff;
 
@@ -216,8 +228,59 @@ namespace RearLight
 				(carDynData->throttle >= FULL_THROTTLE && carDynData->gear == carDynData->numGears && carDynData->speedDelta <= ERS_FLAT_SPEED_DELTA));
 	}
 
-	int calcRearLightState(unsigned int car, CarDynamicData* carDynData)
+	// The lamp's brightness, on each LOD that GP4 draws it on. A car whose pointers or object do not check out keeps GP4's lamp
+	void setLampIntensity(unsigned int car, float intensity)
 	{
+		BYTE* carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
+		BYTE* meshes = carObject != NULL ? MemUtils::field<BYTE*>(carObject, CAR_BODY_MESHES) : NULL;
+		int objectIndex = carObject != NULL ? MemUtils::field<int>(carObject, CAR_REAR_LIGHT_OBJECT) : -1;
+
+		if (meshes == NULL || objectIndex < 0)
+		{
+			return;
+		}
+
+		float invGlow = 1.0f - (std::min)(1.0f, intensity);
+
+		for (int lod = 0; lod < REAR_LIGHT_LODS; lod++)
+		{
+			BYTE* mesh = MemUtils::field<BYTE*>(meshes, MESH_CONTAINER_LODS + lod * sizeof(DWORD));
+
+			if (mesh == NULL || MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) == NULL || (DWORD)objectIndex >= MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS))
+			{
+				continue;
+			}
+
+			// GP4 uses LOD 0's index on every LOD: only the lamp itself, should a LOD have its objects in another order
+			const char* name = meshObjectName(mesh, objectIndex);
+
+			if (name == NULL || _stricmp(name, REAR_LIGHT_OBJECT_NAME) != 0)
+			{
+				continue;
+			}
+
+			BYTE* record = MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) + objectIndex * MESH_OBJECT_SIZE;
+			BYTE* data = MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA);
+			CGP4MeshShaderData* shaderData = data != NULL ? MemUtils::field<CGP4MeshShaderData*>(data, OBJECT_DATA_SHADER_DATA) : NULL;
+
+			if (shaderData == NULL)
+			{
+				continue;
+			}
+
+			CGP4MeshShaderData& lamp = shaderData[MemUtils::field<int>(record, MESH_OBJECT_INDEX)];
+
+			// Each car shader reads only its own value
+			memcpy(&lamp.params[CAR_PARAM_ADVANCED_INV_GLOW], &invGlow, sizeof(float));
+			memcpy(&lamp.params[CAR_PARAM_INV_GLOW], &invGlow, sizeof(float));
+		}
+	}
+
+	// car: the physics data's car in GP4's car order (arr_Cars, the glare's lod entries), as GP4's renderer matches them
+	int calcRearLightState(CarDynamicData* carDynData)
+	{
+		unsigned int car = static_cast<unsigned int>(carDynData->id & 0x3f) - 1;
+
 		// GP4's rain light (IsCarRainLightOn?): on while the car's wheels are wet (with GP4++'s fix)
 		bool wet = carDynData->flags_0x230.rainLightOn;
 
@@ -254,18 +317,25 @@ namespace RearLight
 			light.setState(OFF);
 		}
 
-		return light.update();
+		bool on = light.update();
+
+		// Off, GP4 does not draw the lamp
+		if (on && intensityDiffersFromGP4())
+		{
+			setLampIntensity(car, lightIntensity[light.getShownState()]);
+		}
+
+		return on;
 	}
 
 	__declspec(naked) void rearLightFunction()
 	{
 		RegUtils::saveVolatileRegisters();
 
-		__asm mov carIndex, EAX
 		__asm mov carDynDataAddress, ESI
 
 		// GP4++ decides the light alone: GP4's IsCarRearLightOn? is not called
-		rearLightOn = calcRearLightState(carIndex, MemUtils::addressToPtr<CarDynamicData>(carDynDataAddress));
+		rearLightOn = calcRearLightState(MemUtils::addressToPtr<CarDynamicData>(carDynDataAddress));
 
 		RegUtils::restoreVolatileRegisters();
 
@@ -436,7 +506,7 @@ namespace RearLight
 
 		OutputGP4PPDebugString("Rear Light - Glare Colour : " + (glareColourSet ? to_string(glareColour.getB()) + ", " + to_string(glareColour.getG()) + ", " + to_string(glareColour.getR()) + " (BGR)" : string("GP4's")));
 
-		// Glare size and intensities: multipliers of GP4's own, values of 0 or less ignored
+		// Glare size and light intensities: multipliers of GP4's own, values of 0 or less ignored (the lamp stops at GP4's full brightness)
 		auto readMultiplier = [&](const string& key, float& value)
 		{
 			try
@@ -454,11 +524,11 @@ namespace RearLight
 		};
 
 		readMultiplier("GlareSize", glareSize);
-		readMultiplier("WetWeatherGlareIntensity", glareIntensity[WET]);
-		readMultiplier("BrakeGlareIntensity", glareIntensity[BRAKE]);
-		readMultiplier("PitLimiterGlareIntensity", glareIntensity[PIT_LIMITER]);
-		readMultiplier("ChargeERSGlareIntensity", glareIntensity[CHARGE_ERS]);
-		readMultiplier("RunningLightGlareIntensity", glareIntensity[RUNNING]);
+		readMultiplier("WetWeatherIntensity", lightIntensity[WET]);
+		readMultiplier("BrakeIntensity", lightIntensity[BRAKE]);
+		readMultiplier("PitLimiterIntensity", lightIntensity[PIT_LIMITER]);
+		readMultiplier("ChargeERSIntensity", lightIntensity[CHARGE_ERS]);
+		readMultiplier("RunningLightIntensity", lightIntensity[RUNNING]);
 	}
 
 
