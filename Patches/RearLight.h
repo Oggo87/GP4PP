@@ -299,5 +299,8 @@ namespace RearLight
 	void LoadSettings(IniFile iniSettings, std::string basePath);
 
 	void ApplyPatches();
+
+	// Once GP4 Tweaker has loaded: its rear light tweaks give way to the parts of the rear light GP4++ controls
+	void TweakerOverride();
 };
 

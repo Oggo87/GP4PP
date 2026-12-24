@@ -7,6 +7,7 @@
 #include "../Utils/GP4Mesh.h"
 #include "../Utils/D3DTypes.h"
 #include "../Utils/BGRA.h"
+#include "../Utils/Tweaker.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include<algorithm>
 #include<vector>
@@ -57,6 +58,25 @@ namespace RearLight
 	const DeviceFlushQueuedStatesType DeviceFlushQueuedStatesFunc = (DeviceFlushQueuedStatesType)DeviceFlushQueuedStates;
 	typedef void(__cdecl* DrawCarRearLightGlowsType)(BYTE*, int, char);
 	const DrawCarRearLightGlowsType DrawCarRearLightGlowsFunc = (DrawCarRearLightGlowsType)DrawCarRearLightGlows;
+
+	// GP4 Tweaker's rear light tweaks (RearLightBrake, AmbientPos): patched when GP4 Tweaker loads, after GP4++, over GP4++'s glare
+	// hooks. Each site gets a call to GP4 Tweaker's dispatcher; GP4's code at each one, to restore
+	DWORD tweakerLampBrakeAddress = 0x00487a81;		// the rear_light_on object on braking (RearLightBrake)
+	const BYTE tweakerLampBrakeBytes[] = { 0x8a, 0x85, 0xd0, 0x49, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x22, 0x8a, 0x85, 0xd4, 0x13, 0x00, 0x00 };
+	DWORD tweakerGlareBrakeAddress = 0x0048ccba;	// DrawCarRearLightGlows: the glare on braking (RearLightBrake, AmbientPos)
+	const BYTE tweakerGlareBrakeBytes[] = { 0x8a, 0x86, 0xd0, 0x49, 0x00, 0x00, 0x84, 0xc0, 0x0f, 0x84, 0x64, 0x04, 0x00, 0x00 };
+	DWORD tweakerGlareAnchorAddress = 0x0048ce00;	// DrawCarRearLightGlows: the anchor of each light (AmbientPos)
+	const BYTE tweakerGlareAnchorBytes[] = { 0x8a, 0x84, 0x24, 0x9c, 0x01, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x38, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0 };
+	DWORD tweakerGlareLoopAddress = 0x0048d12c;		// DrawCarRearLightGlows: each car's entry once per light (AmbientPos)
+	const BYTE tweakerGlareLoopBytes[] = { 0x8b, 0x44, 0x24, 0x44, 0x83, 0xc1, 0x78, 0x40, 0x89, 0x4c, 0x24, 0x2c, 0x3b, 0xc2, 0x89, 0x44, 0x24, 0x44 };
+	DWORD tweakerGlareSizeAddress = 0x0048cf59;		// DrawCarRearLightGlows: the size of each light (AmbientPos), GP4++'s size hook within
+	const BYTE tweakerGlareSizeBytes[] = { 0xd9, 0x44, 0x24, 0x28, 0xd8, 0x05, 0xdc, 0x04, 0x5f, 0x00, 0xd9, 0x5c, 0x24, 0x18 };
+	// The transparency of each light (AmbientPos) is at GP4++'s colour hook: glareColourAddress, glareColourBytes
+
+	// What ApplyPatches hooked, for GP4 Tweaker's override
+	bool rearLightPatched = false;
+	bool glarePatched = false;
+	bool glarePositionsPatched = false;
 
 	//Parameters
 	unsigned short maxBrakeValue = 0x4000;
@@ -932,6 +952,8 @@ namespace RearLight
 			MemUtils::rerouteFunction(rearLightFunctionAddress, PtrToUlong(rearLightFunction), VAR_NAME(rearLightFunction));
 		}
 
+		rearLightPatched = rearLightCall;
+
 		OutputGP4PPDebugString("Rear Light patch : " + string(rearLightCall ? "Applied" : "Not applied"));
 
 		// Glare colour, size and intensity per state: needs GP4++'s rear light states and the glare fog fix hooks (colour mode)
@@ -951,6 +973,8 @@ namespace RearLight
 				glareColourSet = false;		// GP4's own glare, so the colour mode is not switched either
 			}
 
+			glarePatched = glareCode;
+
 			OutputGP4PPDebugString("Rear Light Glare patch : " + string(glareCode ? "Applied" : "Not applied"));
 
 			// Glare positions: GP4's glare draw once per position, each pass with its own anchor
@@ -968,9 +992,80 @@ namespace RearLight
 					MemUtils::injectFunctionCall(glareReflectionDrawCall, PtrToUlong(drawRearLightGlowsFunc), VAR_NAME(drawRearLightGlowsFunc));
 				}
 
+				glarePositionsPatched = positionsCode;
+
 				OutputGP4PPDebugString("Rear Light Glare Positions : " + string(positionsCode ? "Applied" : "Not applied") +
 					(positionsCode ? " (up to " + to_string(maxGlares) + " per car)" : ""));
 			}
+		}
+	}
+
+	// Restores GP4's code at a site GP4 Tweaker patched with a call to its dispatcher. Anything else at the site (GP4's code,
+	// GP4++'s hook, another tool's patch) is left alone
+	bool restoreTweakerSite(DWORD address, const BYTE* original, SIZE_T size)
+	{
+		bool tweakerCall = Tweaker::isPatchedAt(address, size);
+
+		if (tweakerCall)
+		{
+			MemUtils::patchAddress(reinterpret_cast<LPVOID>(address), const_cast<LPBYTE>(original), size);
+		}
+
+		return tweakerCall;
+	}
+
+	void TweakerOverride()
+	{
+		Tweaker* tweaker = Tweaker::getInstance();
+
+		if (tweaker == NULL || !tweaker->isEnabled())
+		{
+			return;
+		}
+
+		bool brakeTweak = tweaker->getTweakState("RearLightBrake");
+		bool ambientTweak = tweaker->getTweakState("AmbientPos");
+
+		// GP4 Tweaker's braking light on the rear_light_on object and on the glare goes with GP4++'s rear light states, both
+		// following the car's state again, or with OverrideBrakeLight (legacy: GP4's own rear light and glare back, with the
+		// default rear light settings)
+		bool overrideBraking = rearLightPatched || tweaker->overridesBrakeLight();
+
+		if (overrideBraking && (brakeTweak || ambientTweak))
+		{
+			bool lamp = restoreTweakerSite(tweakerLampBrakeAddress, tweakerLampBrakeBytes, sizeof(tweakerLampBrakeBytes));
+			bool glare = restoreTweakerSite(tweakerGlareBrakeAddress, tweakerGlareBrakeBytes, sizeof(tweakerGlareBrakeBytes));
+
+			OutputGP4PPDebugString("Rear Light - GP4 Tweaker braking light : " + string(!(lamp || glare) ? "Not patched by GP4 Tweaker" :
+				rearLightPatched ? "Overridden by GP4++'s rear light" : "Overridden by OverrideBrakeLight"));
+		}
+
+		// GP4++'s glare: GP4 Tweaker's ambient lights (anchors, number, transparency, size) go, GP4++'s glare hooks go back.
+		// Its larger glare buffers stay, they only leave room
+		if (glarePatched && ambientTweak)
+		{
+			bool anchor = restoreTweakerSite(tweakerGlareAnchorAddress, tweakerGlareAnchorBytes, sizeof(tweakerGlareAnchorBytes));
+			bool loop = restoreTweakerSite(tweakerGlareLoopAddress, tweakerGlareLoopBytes, sizeof(tweakerGlareLoopBytes));
+			bool colour = restoreTweakerSite(glareColourAddress, glareColourBytes, sizeof(glareColourBytes));
+			bool size = restoreTweakerSite(tweakerGlareSizeAddress, tweakerGlareSizeBytes, sizeof(tweakerGlareSizeBytes));
+
+			if (colour)
+			{
+				MemUtils::rerouteFunction(glareColourAddress, PtrToUlong(glareColourFunction), sizeof(glareColourBytes), VAR_NAME(glareColourFunction));
+			}
+
+			if (size)
+			{
+				MemUtils::rerouteFunction(glareSizeAddress, PtrToUlong(glareSizeFunction), sizeof(glareSizeBytes), VAR_NAME(glareSizeFunction));
+			}
+
+			if (anchor && glarePositionsPatched)
+			{
+				MemUtils::rerouteFunction(glareAnchorAddress, PtrToUlong(glareAnchorFunction), sizeof(glareAnchorBytes), VAR_NAME(glareAnchorFunction));
+			}
+
+			OutputGP4PPDebugString("Rear Light - GP4 Tweaker AmbientPos : " +
+				string(anchor || loop || colour || size ? "Overridden by GP4++'s rear light glare" : "Not patched by GP4 Tweaker"));
 		}
 	}
 }

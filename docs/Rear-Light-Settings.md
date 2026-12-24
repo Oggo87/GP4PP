@@ -66,7 +66,7 @@ WetWeatherPeriod = 250
 
 ## Brake
 
-These settings allow to control the behaviour of the rear light when braking. When enabled alongside GP4 Tweaker's Rear Light Brake tweak, the two will work in conjunction. It is recommended to disable Rear Light Brake in GP4 Tweaker when using this feature.
+These settings allow to control the behaviour of the rear light when braking. GP4 Tweaker's `RearLightBrake` tweak is overridden whenever GP4++ controls the rear light, see [GP4 Tweaker](#GP4-Tweaker).
 
 ### Brake
 
@@ -242,3 +242,12 @@ GlareAutoPosition = true
 ```
 
 Car 3 has both glares at `0.7`, except the right one, which keeps its own `1.5`.
+
+## GP4 Tweaker
+
+GP4 Tweaker's rear light tweaks change the same parts of GP4 as these settings, so GP4++ overrides them where it controls the rear light, and logs it:
+
+* When GP4++ controls the rear light (any setting differs from the defaults), GP4 Tweaker's braking light (`RearLightBrake`, and the braking part of `AmbientPos`) is removed, from the rear light and from its glare. The rear light and its glare follow the [Brake](#Brake) settings instead.
+* When any [Glare](#Glare), [Glare Positions](#Glare-Positions) or [Intensity](#Intensity) setting is used, GP4 Tweaker's ambient lights (`AmbientPos`: positions, number of lights, transparency and size from its `rearlight.ini`) are removed. [Glare Positions](#Glare-Positions) set the glares instead, the [Intensity](#Intensity) settings their transparency.
+
+With the default settings, GP4 Tweaker's rear light tweaks work as they do without GP4++. [OverrideBrakeLight](Tweaker-Settings.md#Override-Brake-Light) is only needed in that case.
