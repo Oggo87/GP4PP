@@ -3,6 +3,7 @@
 #include<chrono>
 #include<cstdint>
 #include<random>
+#include<vector>
 
 
 using namespace IniLib;
@@ -23,6 +24,13 @@ namespace RearLight
 
 	const uint32_t ERS_ON_DELAY_MS = 100;	// ERS charging condition held this long before the light shows it
 	const uint32_t ERS_HOLD_MS = 300;		// and kept this long after it ends
+
+	// A glare's point in car space, metres
+	struct GlarePoint
+	{
+		float xyz[3];
+		float size = 0.0f;	// GlareSize<n>, multiplier of GP4's size: 0 = the car's GlareSize
+	};
 
 	// A condition turned into a steady on / off: on once it has held onDelayMs, off holdMs after it ends, on a clock that stops
 	// while the game is paused (GP4's race clock). The clock going back to an earlier time (a new session) resets it
@@ -164,6 +172,9 @@ namespace RearLight
 		bool lightOn;
 		bool runningOnly = false;	// lit by the running light alone
 		DelayedSwitch chargingERS{ ERS_ON_DELAY_MS, ERS_HOLD_MS };	// ERS charging, smoothed so single-tick lifts and shift cuts do not flicker it
+		bool glareAuto = false;					// one glare on the lamp, when it is found
+		std::vector<GlarePoint> glarePoints;	// the car's entries, else the global ones; none = GP4's point
+		float glareSize = 1.0f;					// the car's GlareSize, else the global one: glares without their own size
 
 	public:
 
@@ -233,6 +244,28 @@ namespace RearLight
 			}
 		}
 
+		void setGlarePositions(bool autoPosition, const std::vector<GlarePoint>& points, float size)
+		{
+			glareAuto = autoPosition;
+			glarePoints = points;
+			glareSize = size;
+		}
+
+		float getGlareSize() const
+		{
+			return glareSize;
+		}
+
+		bool isGlareAuto() const
+		{
+			return glareAuto;
+		}
+
+		const std::vector<GlarePoint>& getGlarePoints() const
+		{
+			return glarePoints;
+		}
+
 		bool updateChargingERS(bool condition, uint32_t raceClockMs)
 		{
 			return chargingERS.update(condition, raceClockMs);
@@ -263,7 +296,7 @@ namespace RearLight
 		}
 	};
 
-	void LoadSettings(IniFile iniSettings);
+	void LoadSettings(IniFile iniSettings, std::string basePath);
 
 	void ApplyPatches();
 };

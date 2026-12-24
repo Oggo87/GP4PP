@@ -184,5 +184,8 @@
     <CopyFileToFolders Include="Ini\ExternalCockpits.ini">
       <Filter>Ini</Filter>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="Ini\RearLights.ini">
+      <Filter>Ini</Filter>
+    </CopyFileToFolders>
   </ItemGroup>
 </Project>

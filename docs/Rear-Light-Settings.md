@@ -162,7 +162,7 @@ This setting controls the colour of the glare, in `0-255 BGR` format, like the v
 
 ### GlareSize
 
-This setting multiplies the size of the glare: `1.0` (default) is GP4's own size, `0.5` is half as large, `2.0` is twice as large. Values of 0 or less are ignored and `1.0` is used instead.
+This setting multiplies the size of every glare: `1.0` (default) is GP4's own size, `0.5` is half as large, `2.0` is twice as large. Values of 0 or less are ignored and `1.0` is used instead. It can be overridden for each car and each glare, see [Glare Positions](#Glare-Positions).
 
 The glare's intensity for each state is set by the [Intensity](#Intensity) settings.
 
@@ -173,3 +173,72 @@ Example - White glare, twice as large
 GlareColour = 255, 255, 255
 GlareSize = 2.0
 ```
+
+## Glare Positions
+
+GP4 draws one glare per car, at a fixed point: in the middle of the car, 0.1 m below the car's origin and 2.27 m behind it. These settings place the glare on the rear light itself, or draw several glares per car, for cars whose `rear_light_on` object has more than one light. All the glares of a car share its colour, intensity and blinking; each glare can have its own size.
+
+Positions can be set for all cars in the `[RearLight]` section, and for each car in the file set by `Ini` (`RearLights.ini` by default), in sections `[RearLight1]` to `[RearLight22]`, numbered in GP4's car order. Each car section takes its own `GlareSize`, and the same `GlareAutoPosition`, `GlarePosition1`, `GlarePosition2`... and `GlareSize1`, `GlareSize2`... settings.
+
+For each car, the first of these that is set is used:
+
+1. The car's `GlareAutoPosition = true`
+2. The car's own `GlarePosition` entries
+3. `GlareAutoPosition = true` in `[RearLight]`, unless the car sets `GlareAutoPosition = false`
+4. The `GlarePosition` entries in `[RearLight]`
+5. GP4's own glare
+
+If an automatic position cannot be used, because the car has no `rear_light_on` object, the next setting in the list is used.
+
+### GlareSize (per car)
+
+In a car's section, `GlareSize` sets the size of that car's glares, instead of the one in `[RearLight]`: the automatic glare, GP4's own glare, and the positions without their own size.
+
+### GlareAutoPosition
+
+When `true`, one glare is drawn on the centre of the car's `rear_light_on` object. `false` (default) leaves the glare where the other settings put it.
+
+### GlarePosition1 .. GlarePosition32
+
+Each entry adds a glare at `x, y, z`, in metres, in the car's own space: x across the car, y up, z forward (negative values are behind the car's origin). GP4's own glare is at `0, -0.1, -2.27`. Up to 32 entries per car. The list ends at the first missing or empty number, so later entries are ignored, and an entry that isn't 3 numbers is skipped. Both are noted in the GP4++ log.
+
+### GlareSize1 .. GlareSize32
+
+Each entry sets the size of the glare at the `GlarePosition` with the same number, as a multiplier of GP4's size like [GlareSize](#GlareSize). The positions set how many glares there are: a size without its position is ignored. A glare without its own size uses the car's `GlareSize`, else the one in `[RearLight]`.
+
+A size belongs to the positions in its own section: a car using the positions in `[RearLight]` uses the sizes there too.
+
+For each glare, the first of these that is set is used:
+
+1. The `GlareSize` with the glare's number, in the section its position comes from
+2. The car's `GlareSize`
+3. `GlareSize` in `[RearLight]`
+4. GP4's own size
+
+Values of 0 or less, or that aren't numbers, are noted in the GP4++ log and the next one in the list is used.
+
+### Ini
+
+This setting is the name of the file with the per-car settings, in the GP4++ folder.
+
+Example - Two glares for every car, the right one larger; for car 3, smaller glares; for car 5, one glare on the rear light, twice as large
+
+```ini
+[RearLight]
+GlarePosition1 = -0.25, 0.3, -2.1
+GlarePosition2 = 0.25, 0.3, -2.1
+GlareSize2 = 1.5
+Ini = RearLights.ini
+```
+
+```ini
+; RearLights.ini
+[RearLight3]
+GlareSize = 0.7
+
+[RearLight5]
+GlareSize = 2.0
+GlareAutoPosition = true
+```
+
+Car 3 has both glares at `0.7`, except the right one, which keeps its own `1.5`.
