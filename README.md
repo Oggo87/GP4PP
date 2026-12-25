@@ -17,7 +17,7 @@ Other features include:
 * Fixing the projected shadows of cars significantly longer or larger than the original ones
 * Showing every car's fuel laps in a race, not just the player's
 * Forcing the z-buffer format used by Direct3D
-* Overriding the brake light behaviour from GP4 Tweaker
+* Overriding GP4 Tweaker's rear light tweaks
 * Disabling the built-in check for an optical drive
 
 ## Getting Started

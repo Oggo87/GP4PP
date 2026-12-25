@@ -19,13 +19,8 @@ using namespace chrono;
 
 namespace RearLight
 {
-	//General Settings
-	bool wetWeatherLight = true;
-	bool brakeLight = false;
-	bool chargeERSLight = false;
-
-	short brakeThreshold = 5; //%
-	bool pitLimiterLight = true;	// GP4 blinks the light in the pit lane while its limiter is on
+	// The [RearLight] set
+	LightSetSettings mainSet;
 
 	//Target Addresses
 	DWORD rearLightFunctionAddress = 0x005108f4;
@@ -80,7 +75,6 @@ namespace RearLight
 
 	//Parameters
 	unsigned short maxBrakeValue = 0x4000;
-	unsigned short minBrakeValue = 0x333;
 	const int32_t ONE_FOOT_PER_SECOND = 0x400000;	// CarDynamicData speed units
 	const DWORD RACE_CLOCK_MS = 0x0066d814;			// g_raceClockMs: GP4's race clock, stops while paused
 
@@ -89,7 +83,6 @@ namespace RearLight
 	const uint16_t FULL_THROTTLE = 0x4000;
 	const uint16_t ERS_PARTIAL_THROTTLE = 0x3000;	// below 75% throttle
 	const int16_t ERS_FLAT_SPEED_DELTA = 2;			// full throttle in top gear, speed no longer rising: end of a straight
-	const int GP4_BLINK_PERIOD_MS = 67;		// GP4's pit limiter blink: 4 frames on, 4 off, ~67 ms each at 60 fps
 	const uint8_t RAIN_LIGHT_ON_WATER = 0x30;	// GP4's rain light threshold on wheel 0's water (UpdateCarRainLight?)
 	const uint8_t RAIN_LIGHT_OFF_WATER = 0x24;	// one wetting step lower, so the light does not flicker around the threshold
 
@@ -98,24 +91,6 @@ namespace RearLight
 
 	DWORD carDynDataAddress = 0;
 
-	/*
-	F1 rear lights flash at different rates (Hz) to signal conditions:
-	4Hz (fast) in the wet for visibility;
-	2Hz (slow) for energy harvesting (ERS recovery) or Pit Limiter use; and
-	2Hz for 10 secs after Safety Car/VSC;
-	*/
-
-	bool RearLight::wetWeatherBlinking = false;
-	int RearLight::wetWeatherPeriodMs = 250;
-
-	bool RearLight::pitLimiterBlinking = true;
-	int RearLight::pitLimiterPeriodMs = GP4_BLINK_PERIOD_MS;
-
-	bool RearLight::chargeERSBlinking = true;
-	int RearLight::chargeERSPeriodMs = 500;
-
-	bool RearLight::runningLight = false;	// GP4 has none
-
 	//static Random Number Generator for random time offsets
 	std::mt19937 Blinker::rng(static_cast<unsigned>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
@@ -123,17 +98,10 @@ namespace RearLight
 
 	DWORD glareSavedFog = 0;
 
-	// Glare settings: colour per light, size per light. The defaults are GP4's own glare
+	// Glare: the colour mode, GP4's size offset
 	const DWORD D3DTOP_SELECTARG2 = 3;
 	const DWORD D3DTOP_MODULATE = 4;
 	const float GP4_GLARE_SIZE_OFFSET = 0.2f;	// GP4's quad half-size w + 0.2
-
-	bool glareColourSet = false;
-	BGRA glareColour;
-	float glareSize = 1.0f;
-
-	// Intensity per state, of the glare (multiplier of GP4's) and of the lamp (the same, up to GP4's full brightness)
-	float lightIntensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
 
 	// The lamp: GP4 draws rear_light_on with an emissive material, so both car shaders use its object's glow value,
 	// TEXTUREFACTOR grey = (1 - value) * 255. GP4 writes that value for the brake glows only, so the lamp is always at full
@@ -149,44 +117,19 @@ namespace RearLight
 	const float MAX_GLARE_OFFSET = 100.0f;		// sanity limit on the lamp's centre, metres
 	const string REAR_LIGHT_SECTION = "RearLight";
 
-	struct GlarePositions
-	{
-		bool autoSet = false;		// GlareAutoPosition present
-		bool autoPosition = false;
-		float size = 0.0f;			// the car section's GlareSize, 0 = not set (the global one is glareSize)
-		vector<GlarePoint> points;	// with their GlareSize<n>
-	};
-
-	GlarePositions globalGlarePositions;
-	IniFile rearLightsIni;
-	bool rearLightsIniLoaded = false;
-	string rearLightsIniName = "RearLights.ini";
-
 	size_t maxGlares = 1;
 	size_t glarePass = 0;						// the position drawn by the current call of GP4's glare draw
-	bool glareLayoutSet = false;				// glare positions or per-car / per-glare sizes
-	float currentGlareSize = 1.0f;				// the glare being built: its GlareSize<n>, else its car's GlareSize, else the global one
+	float currentGlareSize = 1.0f;				// the glare being built: its GlareSize<n>, else its car's GlareSize, else the set's
 
 	bool lampCentre(unsigned int car, float* centre);
 
-	// The running light's intensity only counts with the running light on, its default is not GP4's
-	bool intensityDiffersFromGP4()
-	{
-		return (RearLight::runningLight && lightIntensity[RUNNING] != 1.0f) ||
-			std::any_of(std::begin(lightIntensity), std::begin(lightIntensity) + RUNNING, [](float intensity) { return intensity != 1.0f; });
-	}
-
-	bool glareDiffersFromGP4()
-	{
-		return glareColourSet || glareSize != 1.0f || intensityDiffersFromGP4() || glareLayoutSet;
-	}
-
-	// The glare's vertex colour: GP4's alpha times the intensity of the car's state, the set colour or GP4's white
+	// The glare's vertex colour: GP4's alpha times the intensity of the car's state, its set's colour or GP4's white
 	DWORD __cdecl glareVertexColour(DWORD car, DWORD alpha)
 	{
-		float intensity = (car < rearLights.size()) ? lightIntensity[rearLights[car].getShownState()] : 1.0f;
+		const LightSetSettings& lightSet = (car < rearLights.size()) ? rearLights[car].getSettings() : mainSet;
+		float intensity = (car < rearLights.size()) ? lightSet.intensity[rearLights[car].getShownState()] : 1.0f;
 		DWORD a = static_cast<DWORD>((std::min)(255.0f, alpha * intensity));
-		DWORD rgb = glareColourSet ? (glareColour.getColour() & 0xffffff) : 0xffffff;
+		DWORD rgb = lightSet.glareColourSet ? (lightSet.glareColour.getColour() & 0xffffff) : 0xffffff;
 
 		return (a << 24) | rgb;
 	}
@@ -231,7 +174,7 @@ namespace RearLight
 	// Also its size, for the size hook further on in the same car's glare
 	void __cdecl glareAnchor(DWORD car, float* anchor)
 	{
-		currentGlareSize = glareSize;
+		currentGlareSize = mainSet.glareSize;
 
 		if (car < rearLights.size())
 		{
@@ -438,13 +381,14 @@ namespace RearLight
 	}
 
 	// Each car's glares, first match wins: its own auto, its own positions, the global auto, the global positions, GP4's point.
-	// Sizes rearLights: harmless when nothing is hooked, as only the hooks read it
-	void resolveGlarePositions(int numCars)
+	// Sizes rearLights and gives every car its set: harmless when nothing is hooked, as only the hooks read it
+	void resolveGlarePositions(LightSetSettings& lightSet, int numCars)
 	{
 		rearLights.resize(numCars > 0 ? numCars : 0);
 		maxGlares = 1;
 
-		bool globalSet = globalGlarePositions.autoPosition || !globalGlarePositions.points.empty();
+		const GlarePositions& setPositions = lightSet.glarePositions;
+		bool globalSet = setPositions.autoPosition || !setPositions.points.empty();
 		bool anyCarSet = false;
 
 		for (int car = 0; car < numCars; car++)
@@ -452,17 +396,19 @@ namespace RearLight
 			string section = REAR_LIGHT_SECTION + to_string(car + 1);
 			GlarePositions positions;
 
-			if (rearLightsIniLoaded && rearLightsIni.hasSection(section))
+			if (lightSet.carIniLoaded && lightSet.carIni.hasSection(section))
 			{
-				positions = readGlarePositions(rearLightsIni, section, section, true);
+				positions = readGlarePositions(lightSet.carIni, section, section, true);
 			}
 
 			bool carSet = positions.autoSet || !positions.points.empty() || positions.size > 0.0f;
 
-			// The points carry the GlareSize<n> of their own section; the car's GlareSize, else the global one, sizes the rest
-			rearLights[car].setGlarePositions(positions.autoSet ? positions.autoPosition : (positions.points.empty() && globalGlarePositions.autoPosition),
-				!positions.points.empty() ? positions.points : globalGlarePositions.points,
-				positions.size > 0.0f ? positions.size : glareSize);
+			rearLights[car].setSettings(lightSet);
+
+			// The points carry the GlareSize<n> of their own section; the car's GlareSize, else the set's, sizes the rest
+			rearLights[car].setGlarePositions(positions.autoSet ? positions.autoPosition : (positions.points.empty() && setPositions.autoPosition),
+				!positions.points.empty() ? positions.points : setPositions.points,
+				positions.size > 0.0f ? positions.size : lightSet.glareSize);
 			maxGlares = (std::max)(maxGlares, rearLights[car].getGlarePoints().size());
 			anyCarSet = anyCarSet || carSet;
 
@@ -472,7 +418,7 @@ namespace RearLight
 			}
 		}
 
-		glareLayoutSet = globalSet || anyCarSet;
+		lightSet.glareLayoutSet = globalSet || anyCarSet;
 	}
 
 	// Glare fog fix: GP4 draws the glare with whatever fog state the previous draw left (on or off from frame to frame, so spray
@@ -482,7 +428,7 @@ namespace RearLight
 		DeviceGetRenderStateFunc(device, D3DRS_FOGENABLE, &glareSavedFog);
 		DeviceQueueRenderStateFunc(device, D3DRS_FOGENABLE, FALSE);
 
-		if (glareColourSet)
+		if (mainSet.glareColourSet)
 		{
 			DeviceQueueTextureStageStateFunc(device, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);	// colour from the vertices, shape from the texture's alpha
 		}
@@ -495,20 +441,12 @@ namespace RearLight
 	{
 		DeviceQueueRenderStateFunc(device, state, value);
 
-		if (glareColourSet)
+		if (mainSet.glareColourSet)
 		{
 			DeviceQueueTextureStageStateFunc(device, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);	// GP4's own, as it set it
 		}
 
 		return DeviceQueueRenderStateFunc(device, D3DRS_FOGENABLE, glareSavedFog);
-	}
-
-	// GP4's own rear light: steady on with its rain light, blinking in the pit lane while its limiter is on. The defaults describe it;
-	// any other setting hooks the light and GP4++ decides it alone
-	bool differsFromGP4()
-	{
-		return !wetWeatherLight || RearLight::wetWeatherBlinking || brakeLight || chargeERSLight || RearLight::runningLight ||
-			!pitLimiterLight || !RearLight::pitLimiterBlinking || RearLight::pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS || glareDiffersFromGP4();
 	}
 
 	// GP4's rain light, fixed: GP4 sets it (and the teammate's) at its wheel water threshold and never clears it until the next session.
@@ -651,16 +589,17 @@ namespace RearLight
 		}
 
 		RearLight& light = rearLights[car];
+		const LightSetSettings& lightSet = light.getSettings();
 
 		// Before the priority chain, so the ERS timing keeps running while a higher state shows
-		bool chargingERS = chargeERSLight &&
+		bool chargingERS = lightSet.chargeERS &&
 			light.updateChargingERS(isChargingConditionERS(carDynData), MemUtils::addressToValue<DWORD>(RACE_CLOCK_MS));
 
-		if (brakeLight && (carDynData->brake > minBrakeValue))
+		if (lightSet.brake && (carDynData->brake > lightSet.minBrakeValue))
 		{
 			light.setState(BRAKE);
 		}
-		else if (pitLimiterLight && PitLimiter::isActive(carDynData))
+		else if (lightSet.pitLimiter && PitLimiter::isActive(carDynData))
 		{
 			light.setState(PIT_LIMITER);
 		}
@@ -668,7 +607,7 @@ namespace RearLight
 		{
 			light.setState(CHARGE_ERS);
 		}
-		else if (wetWeatherLight && wet)
+		else if (lightSet.wetWeather && wet)
 		{
 			light.setState(WET);
 		}
@@ -680,9 +619,9 @@ namespace RearLight
 		bool on = light.update();
 
 		// Off, GP4 does not draw the lamp
-		if (on && intensityDiffersFromGP4())
+		if (on && lightSet.intensityDiffersFromGP4())
 		{
-			setLampIntensity(car, lightIntensity[light.getShownState()]);
+			setLampIntensity(car, lightSet.intensity[light.getShownState()]);
 		}
 
 		return on;
@@ -704,85 +643,87 @@ namespace RearLight
 		__asm jmp rearLightFunctionJumpBackAddress //jump back into regular flow
 	}
 
-	void LoadSettings(IniFile iniSettings, string basePath)
+	// A light set's settings from its section, logged as "<logName> - <key>"; its per-car file relative to basePath
+	void readLightSetSettings(IniFile& ini, const string& section, const string& logName, const string& basePath, LightSetSettings& lightSet)
 	{
 		//Utility string builder
 		std::ostringstream messageBuilder;
+		string logPrefix = logName + " - ";
 
 		// Running light: always on at a lower intensity, the states raise it
 		try
 		{
-			RearLight::runningLight = iniSettings["RearLight"]["RunningLight"].getAs<bool>();
+			lightSet.runningLight = ini[section]["RunningLight"].getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("Rear Light - Running Light : " + string(RearLight::runningLight ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString(logPrefix + "Running Light : " + string(lightSet.runningLight ? "Enabled" : "Disabled"));
 
 		//Wet weather rear light
 		try
 		{
-			wetWeatherLight = iniSettings["RearLight"]["WetWeather"].getAs<bool>();
+			lightSet.wetWeather = ini[section]["WetWeather"].getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("Rear Light - Wet Weather : " + string(wetWeatherLight ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString(logPrefix + "Wet Weather : " + string(lightSet.wetWeather ? "Enabled" : "Disabled"));
 
-		if (wetWeatherLight)
+		if (lightSet.wetWeather)
 		{
 			//Wet weather rear light blinking
 			try
 			{
-				RearLight::wetWeatherBlinking = iniSettings["RearLight"]["WetWeatherBlinking"].getAs<bool>();
+				lightSet.wetWeatherBlinking = ini[section]["WetWeatherBlinking"].getAs<bool>();
 			}
 			catch (exception ex) {}
 
-			OutputGP4PPDebugString("Rear Light - Wet Weather Blinking : " + string(RearLight::wetWeatherBlinking ? "Enabled" : "Disabled"));
+			OutputGP4PPDebugString(logPrefix + "Wet Weather Blinking : " + string(lightSet.wetWeatherBlinking ? "Enabled" : "Disabled"));
 
-			if (RearLight::wetWeatherBlinking)
+			if (lightSet.wetWeatherBlinking)
 			{
 				try
 				{
-					RearLight::wetWeatherPeriodMs = iniSettings["RearLight"]["WetWeatherPeriod"].getAs<int>();
+					lightSet.wetWeatherPeriodMs = ini[section]["WetWeatherPeriod"].getAs<int>();
 				}
 				catch (exception ex) {}
 
-				OutputGP4PPDebugString("Rear Light - Wet Weather Period : " + to_string(RearLight::wetWeatherPeriodMs) + " ms");
+				OutputGP4PPDebugString(logPrefix + "Wet Weather Period : " + to_string(lightSet.wetWeatherPeriodMs) + " ms");
 			}
 		}
 
 		//Brake rear light
 		try
 		{
-			brakeLight = iniSettings["RearLight"]["Brake"].getAs<bool>();
+			lightSet.brake = ini[section]["Brake"].getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("Rear Light - Brake : " + string(brakeLight ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString(logPrefix + "Brake : " + string(lightSet.brake ? "Enabled" : "Disabled"));
 
-		if (brakeLight)
+		if (lightSet.brake)
 		{
 			try
 			{
-				brakeThreshold = iniSettings["RearLight"]["BrakeThreshold"].getAs<short>();
+				lightSet.brakeThreshold = ini[section]["BrakeThreshold"].getAs<short>();
 			}
 			catch (exception ex) {}
 
 			messageBuilder.str(string());
 
-			messageBuilder << "Rear Light - Brake Threshold : " << brakeThreshold << " %";
+			messageBuilder << logPrefix << "Brake Threshold : " << lightSet.brakeThreshold << " %";
 
-			if (brakeThreshold > 100)
+			if (lightSet.brakeThreshold > 100)
 			{
 				messageBuilder << " (Clamped to 100 %)";
-				brakeThreshold = 100;
+				lightSet.brakeThreshold = 100;
 			}
-			else if (brakeThreshold < 0)
+			else if (lightSet.brakeThreshold < 0)
 			{
 				messageBuilder << " (Clamped to 0 %)";
-				brakeThreshold = 0;
+				lightSet.brakeThreshold = 0;
 			}
 
-			minBrakeValue = static_cast<unsigned short>((brakeThreshold / 100.0f) * maxBrakeValue);
+			lightSet.minBrakeValue = static_cast<unsigned short>((lightSet.brakeThreshold / 100.0f) * maxBrakeValue);
 
 			OutputGP4PPDebugString(messageBuilder.str());
 		}
@@ -790,88 +731,89 @@ namespace RearLight
 		// Pit Limiter rear light
 		try
 		{
-			pitLimiterLight = iniSettings["RearLight"]["PitLimiter"].getAs<bool>();
+			lightSet.pitLimiter = ini[section]["PitLimiter"].getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("Rear Light - Pit Limiter : " + string(pitLimiterLight ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString(logPrefix + "Pit Limiter : " + string(lightSet.pitLimiter ? "Enabled" : "Disabled"));
 
-		if (pitLimiterLight)
+		if (lightSet.pitLimiter)
 		{
 			//Pit Limiter rear light blinking
 			try
 			{
-				RearLight::pitLimiterBlinking = iniSettings["RearLight"]["PitLimiterBlinking"].getAs<bool>();
+				lightSet.pitLimiterBlinking = ini[section]["PitLimiterBlinking"].getAs<bool>();
 			}
 			catch (exception ex) {}
 
-			OutputGP4PPDebugString("Rear Light - Pit Limiter Blinking : " + string(RearLight::pitLimiterBlinking ? "Enabled" : "Disabled"));
+			OutputGP4PPDebugString(logPrefix + "Pit Limiter Blinking : " + string(lightSet.pitLimiterBlinking ? "Enabled" : "Disabled"));
 
-			if (RearLight::pitLimiterBlinking)
+			if (lightSet.pitLimiterBlinking)
 			{
 				try
 				{
-					RearLight::pitLimiterPeriodMs = iniSettings["RearLight"]["PitLimiterPeriod"].getAs<int>();
+					lightSet.pitLimiterPeriodMs = ini[section]["PitLimiterPeriod"].getAs<int>();
 				}
 				catch (exception ex) {}
 
-				OutputGP4PPDebugString("Rear Light - Pit Limiter Period : " + to_string(RearLight::pitLimiterPeriodMs) + " ms");
+				OutputGP4PPDebugString(logPrefix + "Pit Limiter Period : " + to_string(lightSet.pitLimiterPeriodMs) + " ms");
 			}
 		}
 
 		// Charge ERS rear light
 		try 
 		{
-			chargeERSLight = iniSettings["RearLight"]["ChargeERS"].getAs<bool>();
+			lightSet.chargeERS = ini[section]["ChargeERS"].getAs<bool>();
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("Rear Light - Charge ERS : " + string(chargeERSLight ? "Enabled" : "Disabled"));
+		OutputGP4PPDebugString(logPrefix + "Charge ERS : " + string(lightSet.chargeERS ? "Enabled" : "Disabled"));
 
-		if (chargeERSLight)
+		if (lightSet.chargeERS)
 		{
 			//Charge ERS rear light blinking
 			try
 			{
-				RearLight::chargeERSBlinking = iniSettings["RearLight"]["ChargeERSBlinking"].getAs<bool>();
+				lightSet.chargeERSBlinking = ini[section]["ChargeERSBlinking"].getAs<bool>();
 			}
 			catch (exception ex) {}
 
-			OutputGP4PPDebugString("Rear Light - Charge ERS Blinking : " + string(RearLight::chargeERSBlinking ? "Enabled" : "Disabled"));
+			OutputGP4PPDebugString(logPrefix + "Charge ERS Blinking : " + string(lightSet.chargeERSBlinking ? "Enabled" : "Disabled"));
 
-			if (RearLight::chargeERSBlinking)
+			if (lightSet.chargeERSBlinking)
 			{
 				try
 				{
-					RearLight::chargeERSPeriodMs = iniSettings["RearLight"]["ChargeERSPeriod"].getAs<int>();
+					lightSet.chargeERSPeriodMs = ini[section]["ChargeERSPeriod"].getAs<int>();
 				}
 				catch (exception ex) {}
 
-				OutputGP4PPDebugString("Rear Light - Charge ERS Period : " + to_string(RearLight::chargeERSPeriodMs) + " ms");
+				OutputGP4PPDebugString(logPrefix + "Charge ERS Period : " + to_string(lightSet.chargeERSPeriodMs) + " ms");
 			}
 		}
 
 		// Glare colour: 0-255 BGR, empty = the colour of GP4's brakeglow.tex
 		try
 		{
-			vector<short> values = iniSettings["RearLight"]["GlareColour"].getVectorAs<short>();
+			vector<short> values = ini[section]["GlareColour"].getVectorAs<short>();
 
 			if (values.size() >= 3)
 			{
-				glareColour = BGRA(values[0], values[1], values[2], 0);
-				glareColourSet = true;
+				lightSet.glareColour = BGRA(values[0], values[1], values[2], 0);
+				lightSet.glareColourSet = true;
 			}
 		}
 		catch (exception ex) {}
 
-		OutputGP4PPDebugString("Rear Light - Glare Colour : " + (glareColourSet ? to_string(glareColour.getB()) + ", " + to_string(glareColour.getG()) + ", " + to_string(glareColour.getR()) + " (BGR)" : string("GP4's")));
+		OutputGP4PPDebugString(logPrefix + "Glare Colour : " + (lightSet.glareColourSet ? to_string(lightSet.glareColour.getB()) + ", " +
+			to_string(lightSet.glareColour.getG()) + ", " + to_string(lightSet.glareColour.getR()) + " (BGR)" : string("GP4's")));
 
 		// Glare size and light intensities: multipliers of GP4's own, values of 0 or less ignored (the lamp stops at GP4's full brightness)
 		auto readMultiplier = [&](const string& key, float& value)
 		{
 			try
 			{
-				float read = iniSettings["RearLight"][key].getAs<float>();
+				float read = ini[section][key].getAs<float>();
 
 				if (read > 0.0f)
 				{
@@ -880,30 +822,36 @@ namespace RearLight
 			}
 			catch (exception ex) {}
 
-			OutputGP4PPDebugString("Rear Light - " + key + " : " + to_string(value));
+			OutputGP4PPDebugString(logPrefix + key + " : " + to_string(value));
 		};
 
-		readMultiplier("GlareSize", glareSize);
-		readMultiplier("WetWeatherIntensity", lightIntensity[WET]);
-		readMultiplier("BrakeIntensity", lightIntensity[BRAKE]);
-		readMultiplier("PitLimiterIntensity", lightIntensity[PIT_LIMITER]);
-		readMultiplier("ChargeERSIntensity", lightIntensity[CHARGE_ERS]);
-		readMultiplier("RunningLightIntensity", lightIntensity[RUNNING]);
+		readMultiplier("GlareSize", lightSet.glareSize);
+		readMultiplier("WetWeatherIntensity", lightSet.intensity[WET]);
+		readMultiplier("BrakeIntensity", lightSet.intensity[BRAKE]);
+		readMultiplier("PitLimiterIntensity", lightSet.intensity[PIT_LIMITER]);
+		readMultiplier("ChargeERSIntensity", lightSet.intensity[CHARGE_ERS]);
+		readMultiplier("RunningLightIntensity", lightSet.intensity[RUNNING]);
 
-		// Glare positions for every car, then each car's own from the per-car file
-		currentGlareSize = glareSize;	// every glare's size, until per-car or per-glare sizes are hooked
-		globalGlarePositions = readGlarePositions(iniSettings, REAR_LIGHT_SECTION, REAR_LIGHT_SECTION, false);
+		// Glare positions for every car, then the per-car file with each car's own
+		lightSet.glarePositions = readGlarePositions(ini, section, section, false);
 
-		OutputGP4PPDebugString("Rear Light - Glare Positions : " + describeGlarePositions(globalGlarePositions));
+		OutputGP4PPDebugString(logPrefix + "Glare Positions : " + describeGlarePositions(lightSet.glarePositions));
 
-		if (iniSettings.hasKey(REAR_LIGHT_SECTION, "Ini") && iniSettings.get(REAR_LIGHT_SECTION, "Ini").length() > 0)
+		if (ini.hasKey(section, "Ini") && ini.get(section, "Ini").length() > 0)
 		{
-			rearLightsIniName = iniSettings.get(REAR_LIGHT_SECTION, "Ini").getString();
+			lightSet.carIniName = ini.get(section, "Ini").getString();
 		}
 
-		rearLightsIniLoaded = rearLightsIni.load(basePath + rearLightsIniName);
+		lightSet.carIniLoaded = lightSet.carIni.load(basePath + lightSet.carIniName);
 
-		OutputGP4PPDebugString(string(rearLightsIniLoaded ? "Loaded " : "Failed to open ") + "Rear Lights INI: " + rearLightsIniName);
+		OutputGP4PPDebugString(string(lightSet.carIniLoaded ? "Loaded " : "Failed to open ") + "Rear Lights INI: " + lightSet.carIniName);
+	}
+
+	void LoadSettings(IniFile iniSettings, string basePath)
+	{
+		readLightSetSettings(iniSettings, REAR_LIGHT_SECTION, "Rear Light", basePath, mainSet);
+
+		currentGlareSize = mainSet.glareSize;	// every glare's size, until per-car or per-glare sizes are hooked
 	}
 
 
@@ -935,9 +883,9 @@ namespace RearLight
 		// Before the check: per-car glare positions alone also take the light over
 		int numCars = readNumCars();
 
-		resolveGlarePositions(numCars);
+		resolveGlarePositions(mainSet, numCars);
 
-		if (!differsFromGP4())
+		if (!mainSet.differsFromGP4())
 		{
 			OutputGP4PPDebugString("Rear Light patch : Not needed (settings match GP4)");
 			return;
@@ -957,7 +905,7 @@ namespace RearLight
 		OutputGP4PPDebugString("Rear Light patch : " + string(rearLightCall ? "Applied" : "Not applied"));
 
 		// Glare colour, size and intensity per state: needs GP4++'s rear light states and the glare fog fix hooks (colour mode)
-		if (glareDiffersFromGP4())
+		if (mainSet.glareDiffersFromGP4())
 		{
 			bool glareCode = rearLightCall && glareCalls
 				&& MemUtils::bytesMatch(glareColourAddress, glareColourBytes)
@@ -970,7 +918,7 @@ namespace RearLight
 			}
 			else
 			{
-				glareColourSet = false;		// GP4's own glare, so the colour mode is not switched either
+				mainSet.glareColourSet = false;		// GP4's own glare, so the colour mode is not switched either
 			}
 
 			glarePatched = glareCode;
@@ -978,7 +926,7 @@ namespace RearLight
 			OutputGP4PPDebugString("Rear Light Glare patch : " + string(glareCode ? "Applied" : "Not applied"));
 
 			// Glare positions: GP4's glare draw once per position, each pass with its own anchor
-			if (glareLayoutSet)
+			if (mainSet.glareLayoutSet)
 			{
 				bool positionsCode = glareCode
 					&& MemUtils::isCallTo(glareDrawCall, DrawCarRearLightGlows)
