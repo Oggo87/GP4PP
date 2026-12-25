@@ -15,6 +15,7 @@
     * Added option to animate any number of track textures, with any number of frames, on any track object, from `atx_<name><number>.tex` files in the track folder, with optional per-animation frame rates in the track's `TrackAnimations.ini`. See [General Settings](General-Settings.md#Track-Animations) for more details
     * Fixed files read from the end of a WAD resuming one byte early after reading other files from the WAD, for example a pitcrew anim set file added or changed by a WAD tool failing to load and crashing the game
     * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
+    * Fixed cockpit dash elements (digits, bars, lights) flickering and losing their lighting when `AdvancedCarShader` is enabled
     * Fixed the rear light staying on for the rest of the session once a car's wheels had been wet: it now turns off again once the track under the car dries, and each car follows its own wheels instead of also lighting its teammate's light
     * Fixed the rear light glare being drawn with or without fog depending on what was drawn before it, so spray greyed distant glares on some frames and not others: it is now always drawn without fog, in wet track reflections too
     * Added options to set the rear light glare colour and size, and the intensity of the rear light and its glare for each rear light state. See [Rear Light Settings](Rear-Light-Settings.md#Intensity) for more details
@@ -23,6 +24,7 @@
     * Added option for a rear running light, always on at a lower intensity and raised by the other rear light states, with blinking states alternating between their own intensity and the running light's instead of turning off. See [Rear Light Settings](Rear-Light-Settings.md#Running-Light) for more details
     * The rear light settings now take over GP4's rear light entirely as soon as any setting differs from the defaults, which describe GP4's own rear light. `PitLimiter` now follows GP4's pit lane speed limiter for every car, and is enabled by default, blinking with a 67ms period as in GP4. See [Rear Light Settings](Rear-Light-Settings.md#Pit-Limiter) for more details
     * GP4 Tweaker's `RearLightBrake` and `AmbientPos` tweaks are now overridden where GP4++ controls the rear light and its glare, instead of silently replacing GP4++'s glare settings. `OverrideBrakeLight` is now a legacy setting, only needed with the default rear light settings. See [Rear Light Settings](Rear-Light-Settings.md#GP4-Tweaker) for more details
+
 
 * 2.3.1
     * Added GP4 Tweaker compatibility for the 3D external steering wheels: when GP4 Tweaker's `SteerPos` tweak is enabled, they use its per-car steering wheel positions. See [Steering Wheels Settings](Steering-Wheels-Settings.md#UseCockpitWheel) for more details
