@@ -3,6 +3,8 @@
 #include "../IniLib/IniLib.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include <windows.h>
+#include <algorithm>
+#include <iterator>
 
 namespace GP4PP
 {
@@ -14,7 +16,7 @@ namespace GP4PP
         // Friend function to allow hook access
         friend void LoadTweakerHook();
 
-        // Accessor — does NOT allocate
+        // Accessor - does NOT allocate
         static Tweaker* getInstance()
         {
             return tweakerInstance;
@@ -59,6 +61,19 @@ namespace GP4PP
             }
         }
 
+        // GP4 Tweaker patches GP4's code with calls to its dispatcher: true if one is within [address, address + size)
+        static bool isPatchedAt(DWORD address, SIZE_T size)
+        {
+            const BYTE* site = reinterpret_cast<const BYTE*>(address);
+            return std::search(site, site + size, std::begin(DispatcherCall), std::end(DispatcherCall)) != site + size;
+        }
+
+        // [Tweaker] OverrideBrakeLight (legacy)
+        bool overridesBrakeLight() const
+        {
+            return overrideBrakeLightTweak;
+        }
+
     private:
         Tweaker()
             : enabled(false), tweakerIni()
@@ -86,26 +101,6 @@ namespace GP4PP
             }
         }
 
-        void brakeLightTweakOverride() const
-        {
-            if (!enabled)
-                return;
-
-            if (overrideBrakeLightTweak && getTweakState("RearLightBrake"))
-            {
-
-                // Restore original GP4 op-code, overriding the tweaker patch
-				DWORD tweakerBrakePatchAddress1 = 0x00487a81;
-				BYTE tweakerBrakePatch1[] = { 0x8a, 0x85, 0xd0, 0x49, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x22, 0x8a, 0x85, 0xd4, 0x13, 0x00, 0x00 };
-				GP4MemLib::MemUtils::patchAddress((LPVOID)tweakerBrakePatchAddress1, tweakerBrakePatch1, sizeof(tweakerBrakePatch1));
-
-                DWORD tweakerBrakePatchAddress2 = 0x0048ccba;
-                BYTE tweakerBrakePatch2[] = { 0x8a, 0x86, 0xd0, 0x49, 0x00, 0x00, 0x84, 0xc0, 0x0f, 0x84, 0x64, 0x04, 0x00, 0x00 };
-                GP4MemLib::MemUtils::patchAddress((LPVOID)tweakerBrakePatchAddress2, tweakerBrakePatch2, sizeof(tweakerBrakePatch2));
-
-            }
-		}
-
         // Disable destructor
         ~Tweaker() = default;
 
@@ -120,6 +115,8 @@ namespace GP4PP
 
         // Static instance pointer
         static Tweaker* tweakerInstance;
+
+        static constexpr BYTE DispatcherCall[] = { 0xff, 0x15, 0x98, 0x97, 0x82, 0x00 };	// call [0x00829798]
 
         // Addresses
         static const DWORD LoadTweakerFunc = 0x005372DE;

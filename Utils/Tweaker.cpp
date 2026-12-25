@@ -1,4 +1,5 @@
 #include "Tweaker.h"
+#include "../Patches/RearLight.h"
 
 namespace GP4PP
 {
@@ -13,8 +14,8 @@ namespace GP4PP
         // Update the enabled state
         Tweaker::getInstance()->initEnabled();
 
-		// Override tweaker brake light tweak
-		Tweaker::getInstance()->brakeLightTweakOverride();
+		// GP4++'s rear light (or OverrideBrakeLight) over GP4 Tweaker's rear light tweaks
+		RearLight::TweakerOverride();
 
         // Jump back to original code flow
         __asm jmp Tweaker::JumpBackAddress

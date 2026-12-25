@@ -1,7 +1,13 @@
 #pragma once
 #include "../IniLib/IniLib.h"
 #include<chrono>
+#include<cstdint>
 #include<random>
+#include<vector>
+#include<string>
+#include<algorithm>
+#include<iterator>
+#include "../Utils/BGRA.h"
 
 
 using namespace IniLib;
@@ -14,8 +20,147 @@ namespace RearLight
 		WET,
 		BRAKE,
 		PIT_LIMITER,
-		CHARGE_ERS
+		CHARGE_ERS,
+		RUNNING,		// glare only: lit by the running light alone, no other state on or a blink in its off phase
+		NUM_REAR_LIGHT_STATES
 
+	};
+
+	const uint32_t ERS_ON_DELAY_MS = 100;	// ERS charging condition held this long before the light shows it
+	const uint32_t ERS_HOLD_MS = 300;		// and kept this long after it ends
+
+	// A glare's point in car space, metres
+	struct GlarePoint
+	{
+		float xyz[3];
+		float size = 0.0f;	// GlareSize<n>, multiplier of GP4's size: 0 = the car's GlareSize
+	};
+
+	const int GP4_BLINK_PERIOD_MS = 67;		// GP4's pit limiter blink: 4 frames on, 4 off, ~67 ms each at 60 fps
+
+	// A section's glare positions: for every car (the set's section) or for one car (its section in the per-car file)
+	struct GlarePositions
+	{
+		bool autoSet = false;		// GlareAutoPosition present
+		bool autoPosition = false;
+		float size = 0.0f;			// a car section's GlareSize, 0 = not set (the set's own is LightSetSettings::glareSize)
+		std::vector<GlarePoint> points;	// with their GlareSize<n>
+	};
+
+	// A light set's settings, from its ini section: its states, intensities and glare. The defaults describe GP4's own rear light
+	struct LightSetSettings
+	{
+		// States. A blink period is the time on, then the time off, so a rate of n Hz is a period of 500 / n ms. For reference,
+		// F1 rear lights blink at:
+		// - 4 Hz (125 ms) in the wet, for visibility
+		// - 2 Hz (250 ms) while harvesting energy (ERS) or with the pit limiter on
+		// - 2 Hz (250 ms) for 10 s after a Safety Car / VSC period
+		bool wetWeather = true;
+		bool wetWeatherBlinking = false;
+		int wetWeatherPeriodMs = 250;
+		bool brake = false;
+		short brakeThreshold = 5;				// %
+		unsigned short minBrakeValue = 0x333;	// brakeThreshold of GP4's full brake
+		bool pitLimiter = true;					// GP4 blinks the light in the pit lane while its limiter is on
+		bool pitLimiterBlinking = true;
+		int pitLimiterPeriodMs = GP4_BLINK_PERIOD_MS;
+		bool chargeERS = false;
+		bool chargeERSBlinking = true;
+		int chargeERSPeriodMs = 500;
+		bool runningLight = false;				// GP4 has none
+
+		// Intensity per state, of the glare (multiplier of GP4's) and of the lamp (the same, up to GP4's full brightness)
+		float intensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
+
+		// Glare: colour, size, positions for every car, and the per-car file
+		bool glareColourSet = false;
+		GP4PP::BGRA glareColour;
+		float glareSize = 1.0f;
+		GlarePositions glarePositions;
+		std::string carIniName = "RearLights.ini";
+		IniFile carIni;
+		bool carIniLoaded = false;
+		bool glareLayoutSet = false;			// resolved: positions or per-car / per-glare sizes, global or in the per-car file
+
+		// The running light's intensity only counts with the running light on, its default is not GP4's
+		bool intensityDiffersFromGP4() const
+		{
+			return (runningLight && intensity[RUNNING] != 1.0f) ||
+				std::any_of(std::begin(intensity), std::begin(intensity) + RUNNING, [](float value) { return value != 1.0f; });
+		}
+
+		bool glareDiffersFromGP4() const
+		{
+			return glareColourSet || glareSize != 1.0f || intensityDiffersFromGP4() || glareLayoutSet;
+		}
+
+		// GP4's own rear light: steady on with its rain light, blinking in the pit lane while its limiter is on. The defaults
+		// describe it; any other setting hooks the light and GP4++ decides it alone
+		bool differsFromGP4() const
+		{
+			return !wetWeather || wetWeatherBlinking || brake || chargeERS || runningLight ||
+				!pitLimiter || !pitLimiterBlinking || pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS || glareDiffersFromGP4();
+		}
+	};
+
+	// A condition turned into a steady on / off: on once it has held onDelayMs, off holdMs after it ends, on a clock that stops
+	// while the game is paused (GP4's race clock). The clock going back to an earlier time (a new session) resets it
+	class DelayedSwitch
+	{
+	private:
+		uint32_t onDelayMs;
+		uint32_t holdMs;
+		uint32_t lastClock = 0;
+		bool conditionMet = false;
+		uint32_t metSince = 0;
+		uint32_t lastMet = 0;
+		bool on = false;
+
+	public:
+
+		DelayedSwitch(uint32_t onDelayMilliseconds, uint32_t holdMilliseconds)
+		{
+			onDelayMs = onDelayMilliseconds;
+			holdMs = holdMilliseconds;
+		}
+
+		bool update(bool condition, uint32_t clockMs)
+		{
+			if (clockMs < lastClock)
+			{
+				conditionMet = false;
+				on = false;
+			}
+
+			lastClock = clockMs;
+
+			if (condition)
+			{
+				if (!conditionMet)
+				{
+					conditionMet = true;
+					metSince = clockMs;
+				}
+
+				lastMet = clockMs;
+
+				if (!on && clockMs - metSince >= onDelayMs)
+				{
+					on = true;
+				}
+			}
+			else
+			{
+				conditionMet = false;
+
+				if (on && clockMs - lastMet > holdMs)
+				{
+					on = false;
+				}
+			}
+
+			return on;
+		}
 	};
 
 	class Blinker
@@ -96,15 +241,14 @@ namespace RearLight
 		REAR_LIGHT_STATE currentState;
 		Blinker blinker;
 		bool lightOn;
+		bool runningOnly = false;	// lit by the running light alone
+		DelayedSwitch chargingERS{ ERS_ON_DELAY_MS, ERS_HOLD_MS };	// ERS charging, smoothed so single-tick lifts and shift cuts do not flicker it
+		bool glareAuto = false;					// one glare on the lamp, when it is found
+		std::vector<GlarePoint> glarePoints;	// the car's entries, else the global ones; none = GP4's point
+		float glareSize = 1.0f;					// the car's GlareSize, else the global one: glares without their own size
+		const LightSetSettings* settings = nullptr;	// the light's set, given to every car before any hook runs
 
 	public:
-
-		static bool wetWeatherBlinking;
-		static int wetWeatherPeriodMs;
-		static bool pitLimiterBlinking;
-		static int pitLimiterPeriodMs;
-		static bool chargeERSBlinking;
-		static int chargeERSPeriodMs;
 
 		RearLight()
 		{
@@ -124,9 +268,9 @@ namespace RearLight
 					lightOn = false;
 					break;
 				case WET:
-					if (wetWeatherBlinking)
+					if (settings->wetWeatherBlinking)
 					{
-						blinker.enable(wetWeatherPeriodMs);
+						blinker.enable(settings->wetWeatherPeriodMs);
 					}
 					else
 					{
@@ -139,9 +283,9 @@ namespace RearLight
 					lightOn = true;
 					break;
 				case PIT_LIMITER:
-					if (pitLimiterBlinking)
+					if (settings->pitLimiterBlinking)
 					{
-						blinker.enable(pitLimiterPeriodMs);
+						blinker.enable(settings->pitLimiterPeriodMs);
 					}
 					else
 					{
@@ -150,9 +294,9 @@ namespace RearLight
 					}
 					break;
 				case CHARGE_ERS:
-					if (chargeERSBlinking)
+					if (settings->chargeERSBlinking)
 					{
-						blinker.enable(chargeERSPeriodMs);
+						blinker.enable(settings->chargeERSPeriodMs);
 					}
 					else
 					{
@@ -164,6 +308,54 @@ namespace RearLight
 			}
 		}
 
+		void setSettings(const LightSetSettings& lightSet)
+		{
+			settings = &lightSet;
+		}
+
+		const LightSetSettings& getSettings() const
+		{
+			return *settings;
+		}
+
+		void setGlarePositions(bool autoPosition, const std::vector<GlarePoint>& points, float size)
+		{
+			glareAuto = autoPosition;
+			glarePoints = points;
+			glareSize = size;
+		}
+
+		float getGlareSize() const
+		{
+			return glareSize;
+		}
+
+		bool isGlareAuto() const
+		{
+			return glareAuto;
+		}
+
+		const std::vector<GlarePoint>& getGlarePoints() const
+		{
+			return glarePoints;
+		}
+
+		bool updateChargingERS(bool condition, uint32_t raceClockMs)
+		{
+			return chargingERS.update(condition, raceClockMs);
+		}
+
+		REAR_LIGHT_STATE getState() const
+		{
+			return currentState;
+		}
+
+		// The state the glare and the lamp show: the running light's when it alone lights the light
+		REAR_LIGHT_STATE getShownState() const
+		{
+			return runningOnly ? RUNNING : currentState;
+		}
+
 		bool update()
 		{
 			if (blinker.isEnabled())
@@ -171,12 +363,18 @@ namespace RearLight
 				lightOn = blinker.tick();
 			}
 
-			return lightOn;
+			// The running light never blinks: the light stays on at its intensity when no state lights it, blinks' off phases included
+			runningOnly = !lightOn && settings->runningLight;
+
+			return lightOn || settings->runningLight;
 		}
 	};
 
-	void LoadSettings(IniFile iniSettings);
+	void LoadSettings(IniFile iniSettings, std::string basePath);
 
 	void ApplyPatches();
+
+	// Once GP4 Tweaker has loaded: its rear light tweaks give way to the parts of the rear light GP4++ controls
+	void TweakerOverride();
 };
 

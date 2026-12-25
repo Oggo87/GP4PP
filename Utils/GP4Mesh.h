@@ -28,6 +28,9 @@ namespace GP4PP
 	const DWORD MESH_MATRICES_DIRTY = 0x294;		// matricesDirty_0x294, byte: set by SetMatrix?, UpdateMatrices? rebuilds the object matrices and clears it
 	const DWORD MAX_MESH_OBJECTS = 0x10000;			// sanity limit before walking a mesh's objects
 
+	// CGP4CarRelatedMeshContainer: a car mesh with its LODs
+	const DWORD MESH_CONTAINER_LODS = 0x4;			// cgp4meshLodsArray_0x4, CGP4Mesh*[5]
+
 	// CGP4MeshFVFBlock: the mesh's render blocks, each with attribute blocks drawing one object with up to 8 texture slots
 	const DWORD FVF_BLOCK_SIZE = 0x1cc;
 	const DWORD FVF_NUM_ATTRIBUTE_BLOCKS = 0x170;	// numAttributeBlocks_0x170
@@ -77,6 +80,11 @@ namespace GP4PP
 		DWORD* shader;
 		DWORD params[8];
 	};
+
+	// CGP4CarShader / CGP4AdvancedCarShader's view of CGP4MeshShaderData params, on emissive objects:
+	// TEXTUREFACTOR grey = (1 - value) * 255. GP4 writes them for the brake glows only
+	const int CAR_PARAM_ADVANCED_INV_GLOW = 3;	// advancedInvGlow_0xc, read by CGP4AdvancedCarShader
+	const int CAR_PARAM_INV_GLOW = 4;			// invGlow_0x10, read by CGP4CarShader
 
 	// CGP4VisorShader's view of CGP4MeshShaderData params: a tint pass, then an overlay pass
 	struct VisorShaderParams {

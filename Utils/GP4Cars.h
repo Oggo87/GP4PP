@@ -12,6 +12,12 @@ namespace GP4PP
 	// CGP4Cockpit*
 	const DWORD ptr_CGP4Cockpit = 0x00a4fcc8;
 
+	// arr_Cars: CGP4Car* per car, in GP4's car order (car dynamic data id & 0x3f) - 1
+	const DWORD ARR_CARS = 0x00a51fd8;
+
+	// CGP4Car
+	const DWORD CAR_BODY_MESHES = 0x178;		// collisionPartsArray_0x164[0].carMeshContainer_0x14, CGP4CarRelatedMeshContainer*
+
 	// GP4's number of cars, read from its code: 0 when the code is not as expected, never a default
 	inline int readNumCars()
 	{

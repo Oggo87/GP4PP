@@ -13,4 +13,4 @@ When using GP4 Tweaker, in order for the `RearAmbientLight` tweak to work, the `
 
 `OverrideBrakeLight` allows to decouple the brake light behaviour from the rear ambient light, when set to `true`/`1`, by restorting the original GP4 behaviour of the rear ambient light.
 
-All settings described in the [Rear Light Settings](Rear-Light-Settings.md) section will still be applied.
+This is a legacy setting. When GP4++ controls the rear light (any [Rear Light Settings](Rear-Light-Settings.md) differ from the defaults), GP4 Tweaker's rear light tweaks are overridden automatically, see [GP4 Tweaker](Rear-Light-Settings.md#GP4-Tweaker). `OverrideBrakeLight` only matters with the default rear light settings, to get GP4's own rear light glare back while GP4 Tweaker's tweaks are enabled.

@@ -155,6 +155,9 @@
     <CopyFileToFolders Include="Ini\ExternalCockpits.ini">
       <FileType>Document</FileType>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="Ini\RearLights.ini">
+      <FileType>Document</FileType>
+    </CopyFileToFolders>
     <None Include="docs\Assets-Settings.md" />
     <None Include="docs\CHANGELOG.md" />
     <None Include="docs\D3D-Settings.md" />
