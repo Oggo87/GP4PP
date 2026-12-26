@@ -26,6 +26,8 @@ namespace RearLight
 	DWORD rearLightFunctionAddress = 0x005108f4;
 	DWORD updateCarRainLightAddress = 0x0040b5f1;	// UpdateCarRainLight?(ESI = CarDynamicData), one car per tick from UpdateRoundRobinCar?
 	const BYTE updateCarRainLightBytes[] = { 0x53, 0x8b, 0x86, 0x40, 0x02, 0x00, 0x00 };	// push ebx; mov eax, [esi+0x240]
+	DWORD rearLightObjectDrawnAddress = 0x00487aaf;	// SetupPartForDraw?: SetObjectDrawn?(LOD mesh, lamp on, rearLightObjectIndex_0x49a8)
+	const BYTE rearLightObjectDrawnBytes[] = { 0x8b, 0x8d, 0xa8, 0x49, 0x00, 0x00, 0x51 };	// mov ecx, [ebp+0x49a8]; push ecx
 	DWORD glareFlushCall = 0x0048d584;				// DrawCarRearLightGlows: call FlushQueuedStates before the glare draw
 	DWORD glareLightingRestoreCall = 0x0048d5ab;	// DrawCarRearLightGlows: QueueRenderState(D3DRS_LIGHTING, old value) after the draw
 	DWORD glareColourAddress = 0x0048cf03;			// DrawCarRearLightGlows: fld [esp+0x1c]; mov edi, eax; shl edi, 24; or edi, 0xffffff (vertex colour)
@@ -43,6 +45,8 @@ namespace RearLight
 	DWORD glareColourJumpBack = 0x0048cf12;
 	DWORD glareSizeJumpBack = 0x0048cf67;
 	DWORD glareAnchorJumpBack = 0x0048ce21;
+	DWORD rearLightObjectDrawnJumpBack = 0x00487ab6;
+	DWORD rearLightObjectDrawnSkip = 0x00487ac0;	// past the call: the brake glows
 
 	//Function Addresses
 	DWORD IsRearLightOn = 0x00510778;	// IsCarRearLightOn?(ESI = CarDynamicData, EAX = car index): GP4's pit limiter blink, else its rain light
@@ -475,6 +479,20 @@ namespace RearLight
 		__asm ret
 	}
 
+	// Missing rear light fix: GP4 shows / hides the car's rear_light_on without checking it was found, and an index of -1
+	// shows / hides every object of the body LOD with the light. A car without the object keeps its body. EBP = the car,
+	// EAX = the lamp on; GP4 Tweaker's RearLightBrake handler also comes back here
+	__declspec(naked) void rearLightObjectDrawnFunction()
+	{
+		__asm mov ecx, [ebp + 0x49a8]
+		__asm cmp ecx, -1
+		__asm je skip
+		__asm push ecx
+		__asm jmp rearLightObjectDrawnJumpBack
+	skip:
+		__asm jmp rearLightObjectDrawnSkip
+	}
+
 	// ERS charging condition, from GP4's own driving: above 80 km/h and braking, below 75% throttle, slowing, or flat out in top gear
 	// with the speed no longer rising (end of a straight). RearLight smooths it on the race clock
 	bool isChargingConditionERS(CarDynamicData* carDynData)
@@ -867,6 +885,17 @@ namespace RearLight
 		}
 
 		OutputGP4PPDebugString("Rain Light Fix : " + string(rainLightCode ? "Applied" : "Not applied"));
+
+		// Missing rear light fix, always: a car without rear_light_on no longer loses its body while its rear light is off
+		bool rearLightObjectCode = MemUtils::bytesMatch(rearLightObjectDrawnAddress, rearLightObjectDrawnBytes);
+
+		if (rearLightObjectCode)
+		{
+			MemUtils::rerouteFunction(rearLightObjectDrawnAddress, PtrToUlong(rearLightObjectDrawnFunction), sizeof(rearLightObjectDrawnBytes),
+				VAR_NAME(rearLightObjectDrawnFunction));
+		}
+
+		OutputGP4PPDebugString("Rear Light Object Fix : " + string(rearLightObjectCode ? "Applied" : "Not applied"));
 
 		// Glare fog fix, always: the rear light glare is drawn without fog, instead of with whatever fog state the previous draw left
 		bool glareCalls = MemUtils::isCallTo(glareFlushCall, DeviceFlushQueuedStates)

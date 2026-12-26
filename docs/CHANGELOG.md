@@ -17,6 +17,7 @@
     * Fixed track shadows (trees, bridges) not darkening the 3D external steering wheels, the per-team and per-car flat external steering wheels, and the steering wheel objects drawn with the advanced car shader, in the cockpit and on the 3D external steering wheels
     * Fixed cockpit dash elements (digits, bars, lights) flickering and losing their lighting when `AdvancedCarShader` is enabled
     * Fixed the rear light staying on for the rest of the session once a car's wheels had been wet: it now turns off again once the track under the car dries, and each car follows its own wheels instead of also lighting its teammate's light
+    * Fixed cars without a `rear_light_on` object losing their whole body whenever their rear light is off (and showing it only while it is on): only the rear light object is now shown or hidden
     * Fixed the rear light glare being drawn with or without fog depending on what was drawn before it, so spray greyed distant glares on some frames and not others: it is now always drawn without fog, in wet track reflections too
     * Added options to set the rear light glare colour and size, and the intensity of the rear light and its glare for each rear light state. See [Rear Light Settings](Rear-Light-Settings.md#Intensity) for more details
     * Added options to place the rear light glare on the car's rear light, or to draw several glares per car at set positions, each with its own size if wanted, for all cars or for each car. See [Rear Light Settings](Rear-Light-Settings.md#Glare-Positions) for more details
