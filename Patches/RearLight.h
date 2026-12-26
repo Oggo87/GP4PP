@@ -60,6 +60,9 @@ namespace RearLight
 	// A light set's settings, from its ini section: its states, intensities and glare. The defaults describe GP4's own rear light
 	struct LightSetSettings
 	{
+		std::string name = "Rear Light";		// for the log: "Rear Light", or "Rear Light <name>" for [RearLight.<Name>]
+		bool named = false;						// a [RearLight.<Name>] set
+
 		// States. A blink period is the time on, then the time off, so a rate of n Hz is a period of 500 / n ms. For reference,
 		// F1 rear lights blink at:
 		// - 4 Hz (125 ms) in the wet, for visibility
@@ -100,6 +103,17 @@ namespace RearLight
 		{
 			return (runningLight && intensity[RUNNING] != 1.0f) ||
 				std::any_of(std::begin(intensity), std::begin(intensity) + RUNNING, [](float value) { return value != 1.0f; });
+		}
+
+		// A named set does only what its section says: every state off, no lamp, no per-car file
+		void setNamedDefaults(const std::string& setName)
+		{
+			name = setName;
+			named = true;
+			wetWeather = false;
+			pitLimiter = false;
+			lampObject = "";
+			carIniName = "";
 		}
 
 		bool lampIsGP4s() const

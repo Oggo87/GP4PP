@@ -19,8 +19,12 @@ using namespace chrono;
 
 namespace RearLight
 {
-	// The [RearLight] set
+	// The [RearLight] set, and the [RearLight.<Name>] ones: reserved before they are read and never grown after, so the cars'
+	// pointers to them stay valid
 	LightSetSettings mainSet;
+	vector<LightSetSettings> namedSets;
+	const size_t MAX_NAMED_SETS = 4;
+	const string NAMED_SET_PREFIX = "rearlight.";	// section names come lowercase from IniLib
 
 	//Target Addresses
 	DWORD rearLightFunctionAddress = 0x005108f4;
@@ -856,13 +860,13 @@ namespace RearLight
 			}
 		}
 
-		// Lamp object: empty = GP4's
+		// Lamp object: empty = GP4's for the main set, none (glare only) for a named set
 		if (ini.hasKey(section, "LampObject") && ini.get(section, "LampObject").length() > 0)
 		{
 			lightSet.lampObject = ini.get(section, "LampObject").getString();
 		}
 
-		OutputGP4PPDebugString(logPrefix + "Lamp Object : " + lightSet.lampObject);
+		OutputGP4PPDebugString(logPrefix + "Lamp Object : " + (lightSet.lampObject.empty() ? string("none (glare only)") : lightSet.lampObject));
 
 		// Glare colour: 0-255 BGR, empty = the colour of GP4's brakeglow.tex
 		try
@@ -914,14 +918,68 @@ namespace RearLight
 			lightSet.carIniName = ini.get(section, "Ini").getString();
 		}
 
+		// A named set has no per-car file unless it names one
+		if (lightSet.carIniName.empty())
+		{
+			OutputGP4PPDebugString(logPrefix + "Per-car INI : none");
+			return;
+		}
+
 		lightSet.carIniLoaded = lightSet.carIni.load(basePath + lightSet.carIniName);
 
 		OutputGP4PPDebugString(string(lightSet.carIniLoaded ? "Loaded " : "Failed to open ") + "Rear Lights INI: " + lightSet.carIniName);
 	}
 
+	// The [RearLight.<Name>] sets, in alphabetical order (IniLib keeps no file order), at most MAX_NAMED_SETS
+	void readNamedSets(IniFile& ini, const string& basePath)
+	{
+		vector<string> sections;
+
+		for (const string& section : ini.sectionNames())
+		{
+			if (section.compare(0, NAMED_SET_PREFIX.size(), NAMED_SET_PREFIX) == 0)
+			{
+				sections.push_back(section);
+			}
+		}
+
+		std::sort(sections.begin(), sections.end());
+
+		namedSets.clear();
+		namedSets.reserve(MAX_NAMED_SETS);
+
+		string names;
+
+		for (const string& section : sections)
+		{
+			string setName = section.substr(NAMED_SET_PREFIX.size());
+
+			if (setName.empty())
+			{
+				OutputGP4PPDebugString("Rear Light - [" + section + "] : ignored (no set name)");
+				continue;
+			}
+
+			if (namedSets.size() == MAX_NAMED_SETS)
+			{
+				OutputGP4PPDebugString("Rear Light - [" + section + "] and later : ignored (at most " + to_string(MAX_NAMED_SETS) + " sets)");
+				break;
+			}
+
+			namedSets.emplace_back();
+			namedSets.back().setNamedDefaults("Rear Light " + setName);
+			readLightSetSettings(ini, section, namedSets.back().name, basePath, namedSets.back());
+
+			names += (names.empty() ? "" : ", ") + setName;
+		}
+
+		OutputGP4PPDebugString("Rear Light Sets : " + to_string(namedSets.size()) + (names.empty() ? "" : " (" + names + ")"));
+	}
+
 	void LoadSettings(IniFile iniSettings, string basePath)
 	{
 		readLightSetSettings(iniSettings, REAR_LIGHT_SECTION, "Rear Light", basePath, mainSet);
+		readNamedSets(iniSettings, basePath);
 
 		currentGlareSize = mainSet.glareSize;	// every glare's size, until per-car or per-glare sizes are hooked
 	}
