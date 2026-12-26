@@ -152,6 +152,21 @@ WetWeatherIntensity = 0.5
 BrakeIntensity = 2.0
 ```
 
+## Lamp Object
+
+### LampObject
+
+This setting is the name of the object of the car model that is lit as the rear light. When it is empty or `rear_light_on` (default), GP4's own `rear_light_on` object is used. With any other name, that object is shown, hidden, dimmed and damaged as GP4 does with `rear_light_on`, and stays bright at night; `rear_light_on` is then hidden, so models that have it don't show it always lit. The name is not case-sensitive.
+
+A car whose model doesn't have the object has no lit rear light, only its glare, and this is noted in the GP4++ log for each such car. [GlareAutoPosition](#GlareAutoPosition) places the glare on the object, so for those cars it falls back to the glare positions.
+
+Example - The car models' `tail_lamp` object as the rear light
+
+```ini
+[RearLight]
+LampObject = tail_lamp
+```
+
 ## Glare
 
 These settings control the glare, the glow GP4 draws around the rear light while it is on. GP4 makes the glare larger and stronger in fog and fades it with distance; these settings scale GP4's own values. The defaults are GP4's own glare.

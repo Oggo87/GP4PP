@@ -5,6 +5,7 @@
 #include<random>
 #include<vector>
 #include<string>
+#include<cstring>
 #include<algorithm>
 #include<iterator>
 #include "../Utils/BGRA.h"
@@ -37,6 +38,15 @@ namespace RearLight
 	};
 
 	const int GP4_BLINK_PERIOD_MS = 67;		// GP4's pit limiter blink: 4 frames on, 4 off, ~67 ms each at 60 fps
+	const char* const GP4_REAR_LIGHT_OBJECT = "rear_light_on";	// GP4's lamp object in the car models
+	const int REAR_LIGHT_LODS = 4;			// SetupPartForDraw? draws the lamp below LOD 4
+
+	// An object's index in each body LOD of a car (-1 = not there), found for that car object (cars are rebuilt each session)
+	struct ObjectIndices
+	{
+		const BYTE* carObject = nullptr;
+		int lod[REAR_LIGHT_LODS] = { -1, -1, -1, -1 };
+	};
 
 	// A section's glare positions: for every car (the set's section) or for one car (its section in the per-car file)
 	struct GlarePositions
@@ -72,6 +82,9 @@ namespace RearLight
 		// Intensity per state, of the glare (multiplier of GP4's) and of the lamp (the same, up to GP4's full brightness)
 		float intensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
 
+		// Lamp: the car models' object lit as the rear light
+		std::string lampObject = GP4_REAR_LIGHT_OBJECT;
+
 		// Glare: colour, size, positions for every car, and the per-car file
 		bool glareColourSet = false;
 		GP4PP::BGRA glareColour;
@@ -89,6 +102,11 @@ namespace RearLight
 				std::any_of(std::begin(intensity), std::begin(intensity) + RUNNING, [](float value) { return value != 1.0f; });
 		}
 
+		bool lampIsGP4s() const
+		{
+			return _stricmp(lampObject.c_str(), GP4_REAR_LIGHT_OBJECT) == 0;
+		}
+
 		bool glareDiffersFromGP4() const
 		{
 			return glareColourSet || glareSize != 1.0f || intensityDiffersFromGP4() || glareLayoutSet;
@@ -99,7 +117,7 @@ namespace RearLight
 		bool differsFromGP4() const
 		{
 			return !wetWeather || wetWeatherBlinking || brake || chargeERS || runningLight ||
-				!pitLimiter || !pitLimiterBlinking || pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS || glareDiffersFromGP4();
+				!pitLimiter || !pitLimiterBlinking || pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS || !lampIsGP4s() || glareDiffersFromGP4();
 		}
 	};
 
@@ -247,6 +265,7 @@ namespace RearLight
 		std::vector<GlarePoint> glarePoints;	// the car's entries, else the global ones; none = GP4's point
 		float glareSize = 1.0f;					// the car's GlareSize, else the global one: glares without their own size
 		const LightSetSettings* settings = nullptr;	// the light's set, given to every car before any hook runs
+		ObjectIndices gp4Lamp;					// rear_light_on, to hide when another object is the lamp
 
 	public:
 
@@ -316,6 +335,11 @@ namespace RearLight
 		const LightSetSettings& getSettings() const
 		{
 			return *settings;
+		}
+
+		ObjectIndices& getGP4LampIndices()
+		{
+			return gp4Lamp;
 		}
 
 		void setGlarePositions(bool autoPosition, const std::vector<GlarePoint>& points, float size)
