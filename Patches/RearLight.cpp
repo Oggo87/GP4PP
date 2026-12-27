@@ -44,6 +44,8 @@ namespace RearLight
 	const BYTE glareSizeBytes[] = { 0xd8, 0x05, 0xdc, 0x04, 0x5f, 0x00, 0xd9, 0x5c, 0x24, 0x18 };
 	DWORD glareDrawCall = 0x0049b998;				// RenderView?: call DrawCarRearLightGlows(device, -1, 0)
 	DWORD glareReflectionDrawCall = 0x00499d7f;		// DrawWetReflections?: call DrawCarRearLightGlows(device, -1, 1)
+	DWORD glareFacingAddress = 0x0048cd3a;			// DrawCarRearLightGlows: fcomp [0.0], the car's facing (ST0, also at [esp+0x1c]) against 0
+	const BYTE glareFacingBytes[] = { 0xd8, 0x1d, 0x20, 0x04, 0x5f, 0x00 };
 	DWORD glareAnchorAddress = 0x0048ce07;			// DrawCarRearLightGlows: the anchor (0, -0.1, -2.27) to [esp+0x38..0x40], test al, al in between
 	const BYTE glareAnchorBytes[] = { 0xc7, 0x44, 0x24, 0x38, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0xc7, 0x44, 0x24, 0x3c, 0xcd, 0xcc, 0xcc, 0xbd,
 		0xc7, 0x44, 0x24, 0x40, 0xae, 0x47, 0x11, 0xc0 };
@@ -53,6 +55,7 @@ namespace RearLight
 	DWORD glareColourJumpBack = 0x0048cf12;
 	DWORD glareSizeJumpBack = 0x0048cf67;
 	DWORD glareAnchorJumpBack = 0x0048ce21;
+	DWORD glareFacingJumpBack = 0x0048cd40;
 	DWORD rearLightObjectDrawnJumpBack = 0x00487ab6;
 	DWORD rearLightObjectDrawnSkip = 0x00487ac0;	// past the call: the brake glows
 	DWORD lampMaterialJumpBack = 0x00486892;		// GP4's jz past its own lamp
@@ -135,6 +138,8 @@ namespace RearLight
 	size_t currentSet = MAIN_SET;				// the set drawn by the current call of GP4's glare draw (lights' index)
 	size_t glarePass = 0;						// the position drawn by the current call of GP4's glare draw
 	float currentGlareSize = 1.0f;				// the glare being built: its GlareSize<n>, else its car's GlareSize, else the set's
+	BYTE glareFadeOff = 0;						// the set being drawn has GlareFade off (a byte for the facing hook, which can't call C++)
+	const float GLARE_ZERO = 0.0f;
 
 	bool lampCentre(unsigned int car, RearLight& light, float* centre);
 
@@ -177,6 +182,21 @@ namespace RearLight
 		__asm fmul currentGlareSize
 		__asm fstp dword ptr [esp + 0x18]
 		__asm jmp glareSizeJumpBack
+	}
+
+	// GP4's facing (view direction . car's forward axis: 1 from behind, 0 side-on, negative from the front) hides the glare at 0
+	// or less and fades its alpha with it. With GlareFade off it is 1: full strength from every direction (the distance fade stays).
+	// ST0 = the facing, the FPU's only value, so no C++ call here
+	__declspec(naked) void glareFacingFunction()
+	{
+		__asm cmp glareFadeOff, 0
+		__asm je keep
+		__asm fstp st(0)
+		__asm fld1
+		__asm fst dword ptr [esp + 0x1c]	// GP4's facing, also used for the alpha and the quad's spin
+	keep:
+		__asm fcomp GLARE_ZERO				// GP4's compare, redone
+		__asm jmp glareFacingJumpBack
 	}
 
 	// A car's glares in the set being drawn: one on its lamp when auto positioned and the lamp is found, else its positions,
@@ -280,6 +300,8 @@ namespace RearLight
 				glareCounts[car] = carGlareCount(car);
 			}
 
+			glareFadeOff = passSet().glareFade ? 0 : 1;
+
 			for (glarePass = 0; glarePass < passSet().maxGlares; glarePass++)
 			{
 				for (unsigned int car = 0; car < numCars; car++)
@@ -310,6 +332,7 @@ namespace RearLight
 
 		currentSet = MAIN_SET;
 		glarePass = 0;
+		glareFadeOff = mainSet.glareFade ? 0 : 1;
 	}
 
 	// A size key of a section: a multiplier of GP4's size, 0 when missing or invalid (logged)
@@ -1135,6 +1158,15 @@ namespace RearLight
 		OutputGP4PPDebugString(logPrefix + "Glare Colour : " + (lightSet.glareColourSet ? to_string(lightSet.glareColour.getB()) + ", " +
 			to_string(lightSet.glareColour.getG()) + ", " + to_string(lightSet.glareColour.getR()) + " (BGR)" : string("GP4's")));
 
+		// Glare fade: GP4 fades the glare as the car turns side-on and doesn't draw it from the front; off = full strength from every direction
+		try
+		{
+			lightSet.glareFade = ini[section]["GlareFade"].getAs<bool>();
+		}
+		catch (exception ex) {}
+
+		OutputGP4PPDebugString(logPrefix + "Glare Fade : " + string(lightSet.glareFade ? "Enabled" : "Disabled"));
+
 		// Glare size and light intensities: multipliers of GP4's own, values of 0 or less ignored (the lamp stops at GP4's full brightness)
 		auto readMultiplier = [&](const string& key, float& value)
 		{
@@ -1233,6 +1265,7 @@ namespace RearLight
 		readNamedSets(iniSettings, basePath);
 
 		currentGlareSize = mainSet.glareSize;	// every glare's size, until per-car or per-glare sizes are hooked
+		glareFadeOff = mainSet.glareFade ? 0 : 1;	// outside the glare passes, the main set's
 	}
 
 
@@ -1378,6 +1411,26 @@ namespace RearLight
 			glarePatched = glareCode;
 
 			OutputGP4PPDebugString("Rear Light Glare patch : " + string(glareCode ? "Applied" : "Not applied"));
+
+			// Glare fade off, for any set that draws glares
+			bool fadeOff = !mainSet.glareFade;
+
+			for (const LightSetSettings& lightSet : namedSets)
+			{
+				fadeOff = fadeOff || (!lightSet.glareFade && lightSet.maxGlares > 0);
+			}
+
+			if (fadeOff)
+			{
+				bool facingCode = glareCode && MemUtils::bytesMatch(glareFacingAddress, glareFacingBytes);
+
+				if (facingCode)
+				{
+					MemUtils::rerouteFunction(glareFacingAddress, PtrToUlong(glareFacingFunction), sizeof(glareFacingBytes), VAR_NAME(glareFacingFunction));
+				}
+
+				OutputGP4PPDebugString("Rear Light Glare Fade : " + string(facingCode ? "Applied" : "Not applied"));
+			}
 
 			// Glare positions and named sets: GP4's glare draw once per set and position, each pass with its own anchor
 			if (mainSet.glareLayoutSet || setGlares)

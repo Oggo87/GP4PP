@@ -93,6 +93,7 @@ namespace RearLight
 		bool glareColourSet = false;
 		GP4PP::BGRA glareColour;
 		float glareSize = 1.0f;
+		bool glareFade = true;					// GP4's: the glare fades as the car turns side-on and is not drawn from the front
 		GlarePositions glarePositions;
 		std::string carIniName = "RearLights.ini";
 		IniFile carIni;
@@ -125,7 +126,7 @@ namespace RearLight
 
 		bool glareDiffersFromGP4() const
 		{
-			return glareColourSet || glareSize != 1.0f || intensityDiffersFromGP4() || glareLayoutSet;
+			return glareColourSet || glareSize != 1.0f || !glareFade || intensityDiffersFromGP4() || glareLayoutSet;
 		}
 
 		// GP4's own rear light: steady on with its rain light, blinking in the pit lane while its limiter is on. The defaults

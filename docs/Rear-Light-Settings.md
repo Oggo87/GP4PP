@@ -184,7 +184,7 @@ A set's lamp is shown with the body of the car and stays bright at night, like t
 
 Any set makes GP4++ control the rear light, even when the `[RearLight]` settings are the defaults.
 
-Each set's glares have their own colour, size and intensities, and like GP4's own glare they show only when the car is seen from behind, and not once the rear of the car is damaged.
+Each set's glares have their own colour, size and intensities. Like GP4's own glare, they show only when the car is seen from behind unless [GlareFade](#GlareFade) is `false` for the set, and not once the rear of the car is damaged.
 
 Example - A light on each wing mirror, blinking while braking and in the wet, with an amber glare on each
 
@@ -197,6 +197,7 @@ WetWeatherBlinking = true
 WetWeatherPeriod = 125
 GlareColour = 0, 160, 255
 GlareSize = 0.5
+GlareFade = false
 GlarePosition1 = 0.4, 0.3, -0.6
 GlarePosition2 = -0.4, 0.3, -0.6
 ```
@@ -212,6 +213,10 @@ This setting controls the colour of the glare, in `0-255 BGR` format, like the v
 ### GlareSize
 
 This setting multiplies the size of every glare: `1.0` (default) is GP4's own size, `0.5` is half as large, `2.0` is twice as large. Values of 0 or less are ignored and `1.0` is used instead. It can be overridden for each car and each glare, see [Glare Positions](#Glare-Positions).
+
+### GlareFade
+
+GP4 draws the glare only when the car is seen from behind, at full strength straight from behind and fading as the car turns side-on. When this setting is `true` (default), the glare fades as in GP4. When it is `false`, the glare is drawn at full strength from every direction, for lights that face sideways or forwards; parts of the car in front of the glare still hide it. The fade with distance stays.
 
 The glare's intensity for each state is set by the [Intensity](#Intensity) settings.
 
