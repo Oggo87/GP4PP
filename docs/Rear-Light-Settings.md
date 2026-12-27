@@ -176,6 +176,7 @@ A set takes the same settings as `[RearLight]`, with these differences:
 * Every state is off unless enabled in the set's section, including `WetWeather` and `PitLimiter`, so a set does only what its section says
 * `LampObject` has no default: when it is missing or empty, the set has no lamp
 * `Ini` has no default: when it is missing or empty, the set has no per-car settings file
+* A set has glares only where [GlareAutoPosition](#GlareAutoPosition) or [GlarePosition1 .. GlarePosition32](#GlarePosition1--GlarePosition32) place them, for all cars or in its per-car file: there is no glare at GP4's own point, so a set without them has no glare. With `GlareAutoPosition`, the glare is placed on the set's own lamp
 
 Set names are not case-sensitive (`[RearLight.Mirror]` and `[RearLight.mirror]` are the same set) and are shown in lowercase in the GP4++ log. Sets are handled in alphabetical order; sections without a name (`[RearLight.]`) and sets after the 4th are ignored, and noted in the GP4++ log.
 
@@ -183,7 +184,9 @@ A set's lamp is shown with the body of the car and stays bright at night, like t
 
 Any set makes GP4++ control the rear light, even when the `[RearLight]` settings are the defaults.
 
-Example - A light on each wing mirror, blinking while braking and in the wet
+Each set's glares have their own colour, size and intensities, and like GP4's own glare they show only when the car is seen from behind, and not once the rear of the car is damaged.
+
+Example - A light on each wing mirror, blinking while braking and in the wet, with an amber glare on each
 
 ```ini
 [RearLight.Mirror]
@@ -192,6 +195,10 @@ Brake = true
 WetWeather = true
 WetWeatherBlinking = true
 WetWeatherPeriod = 125
+GlareColour = 0, 160, 255
+GlareSize = 0.5
+GlarePosition1 = 0.4, 0.3, -0.6
+GlarePosition2 = -0.4, 0.3, -0.6
 ```
 
 ## Glare

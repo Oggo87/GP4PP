@@ -132,18 +132,24 @@ namespace RearLight
 	const float MAX_GLARE_OFFSET = 100.0f;		// sanity limit on the lamp's centre, metres
 	const string REAR_LIGHT_SECTION = "RearLight";
 
-	size_t maxGlares = 1;
+	size_t currentSet = MAIN_SET;				// the set drawn by the current call of GP4's glare draw (lights' index)
 	size_t glarePass = 0;						// the position drawn by the current call of GP4's glare draw
 	float currentGlareSize = 1.0f;				// the glare being built: its GlareSize<n>, else its car's GlareSize, else the set's
 
-	bool lampCentre(unsigned int car, float* centre);
+	bool lampCentre(unsigned int car, RearLight& light, float* centre);
+
+	// The settings of the set being drawn
+	const LightSetSettings& passSet()
+	{
+		return currentSet == MAIN_SET ? mainSet : namedSets[currentSet - MAIN_SET - 1];
+	}
 
 	// The glare's vertex colour: GP4's alpha times the intensity of the car's state, its set's colour or GP4's white
 	DWORD __cdecl glareVertexColour(DWORD car, DWORD alpha)
 	{
-		vector<RearLight>& mainLights = lights[MAIN_SET];
-		const LightSetSettings& lightSet = (car < mainLights.size()) ? mainLights[car].getSettings() : mainSet;
-		float intensity = (car < mainLights.size()) ? lightSet.intensity[mainLights[car].getShownState()] : 1.0f;
+		vector<RearLight>& setLights = lights[currentSet];
+		const LightSetSettings& lightSet = passSet();
+		float intensity = (car < setLights.size()) ? lightSet.intensity[setLights[car].getShownState()] : 1.0f;
 		DWORD a = static_cast<DWORD>((std::min)(255.0f, alpha * intensity));
 		DWORD rgb = lightSet.glareColourSet ? (lightSet.glareColour.getColour() & 0xffffff) : 0xffffff;
 
@@ -173,35 +179,42 @@ namespace RearLight
 		__asm jmp glareSizeJumpBack
 	}
 
-	// A car's glares: one on its lamp when auto positioned and the lamp is found, else its positions, else GP4's single glare
+	// A car's glares in the set being drawn: one on its lamp when auto positioned and the lamp is found, else its positions,
+	// else for the main set GP4's single glare (a named set never uses GP4's point)
 	size_t carGlareCount(unsigned int car)
 	{
 		GlarePoint centre;
-		vector<RearLight>& mainLights = lights[MAIN_SET];
+		vector<RearLight>& setLights = lights[currentSet];
+		size_t minimum = currentSet == MAIN_SET ? 1 : 0;
 
-		if (car >= mainLights.size() || (mainLights[car].isGlareAuto() && lampCentre(car, centre.xyz)))
+		if (car >= setLights.size())
+		{
+			return minimum;
+		}
+
+		if (setLights[car].isGlareAuto() && lampCentre(car, setLights[car], centre.xyz))
 		{
 			return 1;
 		}
 
-		return (std::max)(static_cast<size_t>(1), mainLights[car].getGlarePoints().size());
+		return (std::max)(minimum, setLights[car].getGlarePoints().size());
 	}
 
 	// The glare's point for this pass, in car space: GP4 then moves it with the car (and mirrors it for the reflections).
 	// Also its size, for the size hook further on in the same car's glare
 	void __cdecl glareAnchor(DWORD car, float* anchor)
 	{
-		currentGlareSize = mainSet.glareSize;
+		currentGlareSize = passSet().glareSize;
 
-		vector<RearLight>& mainLights = lights[MAIN_SET];
+		vector<RearLight>& setLights = lights[currentSet];
 
-		if (car < mainLights.size())
+		if (car < setLights.size())
 		{
-			const vector<GlarePoint>& points = mainLights[car].getGlarePoints();
+			const vector<GlarePoint>& points = setLights[car].getGlarePoints();
 
-			currentGlareSize = mainLights[car].getGlareSize();
+			currentGlareSize = setLights[car].getGlareSize();
 
-			if (mainLights[car].isGlareAuto() && glarePass == 0 && lampCentre(car, anchor))
+			if (setLights[car].isGlareAuto() && glarePass == 0 && lampCentre(car, setLights[car], anchor))
 			{
 				return;
 			}
@@ -240,50 +253,62 @@ namespace RearLight
 
 	vector<BYTE> savedRearLightOn;
 
-	// GP4's glare draw, once per glare position: a car with fewer glares than the pass has its rear light flag cleared for that pass
-	// only, and restored after it
+	// GP4's glare draw, once per set and glare position. GP4 draws a car's glare when its rear light flag is set, so for each pass
+	// the flag is the set's light (GP4's own for the main set), cleared for a car with fewer glares than the pass; GP4's flags
+	// are restored after the last pass
 	void __cdecl drawRearLightGlowsFunc(BYTE* device, int skipCar, char reflected)
 	{
 		size_t numCars = lights[MAIN_SET].size();
 		vector<size_t> glareCounts(numCars);
 
-		savedRearLightOn.resize(numCars);
+		savedRearLightOn.assign(numCars, 0);
 
 		for (unsigned int car = 0; car < numCars; car++)
 		{
-			glareCounts[car] = carGlareCount(car);
+			BYTE* carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
+
+			if (carObject != NULL)
+			{
+				savedRearLightOn[car] = MemUtils::field<BYTE>(carObject, CAR_REAR_LIGHT_ON);
+			}
 		}
 
-		for (glarePass = 0; glarePass < maxGlares; glarePass++)
+		for (currentSet = MAIN_SET; currentSet < lights.size(); currentSet++)
 		{
 			for (unsigned int car = 0; car < numCars; car++)
 			{
-				BYTE* carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
-
-				if (carObject != NULL)
-				{
-					savedRearLightOn[car] = MemUtils::field<BYTE>(carObject, CAR_REAR_LIGHT_ON);
-
-					if (glarePass >= glareCounts[car])
-					{
-						MemUtils::field<BYTE>(carObject, CAR_REAR_LIGHT_ON) = 0;
-					}
-				}
+				glareCounts[car] = carGlareCount(car);
 			}
 
-			DrawCarRearLightGlowsFunc(device, skipCar, reflected);
-
-			for (unsigned int car = 0; car < numCars; car++)
+			for (glarePass = 0; glarePass < passSet().maxGlares; glarePass++)
 			{
-				BYTE* carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
-
-				if (carObject != NULL)
+				for (unsigned int car = 0; car < numCars; car++)
 				{
-					MemUtils::field<BYTE>(carObject, CAR_REAR_LIGHT_ON) = savedRearLightOn[car];
+					BYTE* carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
+
+					if (carObject != NULL)
+					{
+						bool on = currentSet == MAIN_SET ? savedRearLightOn[car] != 0 : (car < lights[currentSet].size() && lights[currentSet][car].isLit());
+
+						MemUtils::field<BYTE>(carObject, CAR_REAR_LIGHT_ON) = (on && glarePass < glareCounts[car]) ? 1 : 0;
+					}
 				}
+
+				DrawCarRearLightGlowsFunc(device, skipCar, reflected);
 			}
 		}
 
+		for (unsigned int car = 0; car < numCars; car++)
+		{
+			BYTE* carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
+
+			if (carObject != NULL)
+			{
+				MemUtils::field<BYTE>(carObject, CAR_REAR_LIGHT_ON) = savedRearLightOn[car];
+			}
+		}
+
+		currentSet = MAIN_SET;
 		glarePass = 0;
 	}
 
@@ -399,12 +424,15 @@ namespace RearLight
 			(numSized > 0 ? " (" + to_string(numSized) + " with their own size)" : "");
 	}
 
-	// Each car's glares, first match wins: its own auto, its own positions, the global auto, the global positions, GP4's point.
-	// Sizes the set's lights and gives every car its set: harmless when nothing is hooked, as only the hooks read them
+	// Each car's glares, first match wins: its own auto, its own positions, the global auto, the global positions, GP4's point
+	// (the main set only). Sizes the set's lights and gives every car its set: harmless when nothing is hooked, as only the hooks read them
 	void resolveGlarePositions(LightSetSettings& lightSet, vector<RearLight>& setLights, int numCars)
 	{
 		setLights.resize(numCars > 0 ? numCars : 0);
-		maxGlares = 1;
+		lightSet.maxGlares = lightSet.named ? 0 : 1;
+
+		// A named set's per-car lines carry its name: "Rear Light - mirror RearLight3"
+		string setLabel = lightSet.named ? lightSet.name.substr(string("Rear Light ").size()) + " " : "";
 
 		const GlarePositions& setPositions = lightSet.glarePositions;
 		bool globalSet = setPositions.autoPosition || !setPositions.points.empty();
@@ -417,7 +445,7 @@ namespace RearLight
 
 			if (lightSet.carIniLoaded && lightSet.carIni.hasSection(section))
 			{
-				positions = readGlarePositions(lightSet.carIni, section, section, true);
+				positions = readGlarePositions(lightSet.carIni, section, setLabel + section, true);
 			}
 
 			bool carSet = positions.autoSet || !positions.points.empty() || positions.size > 0.0f;
@@ -428,12 +456,13 @@ namespace RearLight
 			setLights[car].setGlarePositions(positions.autoSet ? positions.autoPosition : (positions.points.empty() && setPositions.autoPosition),
 				!positions.points.empty() ? positions.points : setPositions.points,
 				positions.size > 0.0f ? positions.size : lightSet.glareSize);
-			maxGlares = (std::max)(maxGlares, setLights[car].getGlarePoints().size());
+			lightSet.maxGlares = (std::max)(lightSet.maxGlares, (std::max)(static_cast<size_t>(setLights[car].isGlareAuto() ? 1 : 0),
+				setLights[car].getGlarePoints().size()));
 			anyCarSet = anyCarSet || carSet;
 
 			if (carSet)
 			{
-				OutputGP4PPDebugString("Rear Light - " + section + " : " + describeGlarePositions(positions));
+				OutputGP4PPDebugString("Rear Light - " + setLabel + section + " : " + describeGlarePositions(positions));
 			}
 		}
 
@@ -447,7 +476,7 @@ namespace RearLight
 		DeviceGetRenderStateFunc(device, D3DRS_FOGENABLE, &glareSavedFog);
 		DeviceQueueRenderStateFunc(device, D3DRS_FOGENABLE, FALSE);
 
-		if (mainSet.glareColourSet)
+		if (passSet().glareColourSet)
 		{
 			DeviceQueueTextureStageStateFunc(device, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);	// colour from the vertices, shape from the texture's alpha
 		}
@@ -460,7 +489,7 @@ namespace RearLight
 	{
 		DeviceQueueRenderStateFunc(device, state, value);
 
-		if (mainSet.glareColourSet)
+		if (passSet().glareColourSet)
 		{
 			DeviceQueueTextureStageStateFunc(device, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);	// GP4's own, as it set it
 		}
@@ -635,12 +664,9 @@ namespace RearLight
 		return name != NULL && _stricmp(name, mainSet.lampObject.c_str()) == 0 ? record : NULL;
 	}
 
-	// The lamp's centre in car space (its bounds centre in LOD 0, already in the frame the body is drawn in), false when not found
-	bool lampCentre(unsigned int car, float* centre)
+	// An object's centre in car space (its bounds centre, already in the frame the body is drawn in), false when not found
+	bool objectCentre(BYTE* record, float* centre)
 	{
-		BYTE* meshes;
-		int objectIndex;
-		BYTE* record = carRearLightObject(car, meshes, objectIndex) ? rearLightRecord(meshes, 0, objectIndex) : NULL;
 		BYTE* bounds = record != NULL ? MemUtils::field<BYTE*>(MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA), OBJECT_DATA_BOUNDS) : NULL;
 
 		if (bounds == NULL)
@@ -651,6 +677,31 @@ namespace RearLight
 		memcpy(centre, bounds + MemUtils::field<int>(record, MESH_OBJECT_INDEX) * OBJECT_BOUNDS_SIZE + OBJECT_BOUNDS_CENTRE, sizeof(GlarePoint::xyz));
 
 		return std::all_of(centre, centre + 3, [](float value) { return fabsf(value) < MAX_GLARE_OFFSET; });
+	}
+
+	// The centre of a light's lamp in LOD 0, false when not found: the main set's is GP4's lamp, a named set's its own lamp
+	// (once found for this car, so not GP4's own lights)
+	bool lampCentre(unsigned int car, RearLight& light, float* centre)
+	{
+		BYTE* meshes;
+		int objectIndex;
+
+		if (!light.getSettings().named)
+		{
+			return objectCentre(carRearLightObject(car, meshes, objectIndex) ? rearLightRecord(meshes, 0, objectIndex) : NULL, centre);
+		}
+
+		BYTE* carObject;
+		const ObjectIndices& lamp = light.getLampObjects();
+
+		meshes = carBodyMeshes(car, carObject);
+
+		if (meshes == NULL || lamp.carObject != carObject || lamp.lod[0] == -1 || bodyLod(meshes, 0) == NULL)
+		{
+			return false;
+		}
+
+		return objectCentre(objectRecord(bodyLod(meshes, 0), lamp.lod[0]), centre);
 	}
 
 	// The lamp's brightness, on each LOD that GP4 draws it on. A car whose pointers or object do not check out keeps GP4's lamp
@@ -765,9 +816,6 @@ namespace RearLight
 			}
 		}
 
-		// Shown here; when off, hidden again as the body is drawn (hideSetLampsAtDraw)
-		light.setLampShown(on);
-
 		for (int lod = 0; lod < REAR_LIGHT_LODS; lod++)
 		{
 			BYTE* mesh = bodyLod(meshes, lod);
@@ -824,7 +872,11 @@ namespace RearLight
 		{
 			if (car < lights[set].size())
 			{
-				showSetLamp(car, lights[set][car], updateLight(lights[set][car], carDynData, wet));
+				bool setOn = updateLight(lights[set][car], carDynData, wet);
+
+				// For its glare passes, and for its lamp: shown here, when off hidden again as the body is drawn (hideSetLampsAtDraw)
+				lights[set][car].setLit(setOn);
+				showSetLamp(car, lights[set][car], setOn);
 			}
 		}
 
@@ -849,7 +901,7 @@ namespace RearLight
 
 				if (lamp.carObject == carObject)
 				{
-					if (!light.isLampShown() && lamp.lod[lod] != -1)
+					if (!light.isLit() && lamp.lod[lod] != -1)
 					{
 						SetObjectVisibleFunc(mesh, FALSE, lamp.lod[lod]);
 					}
@@ -892,17 +944,6 @@ namespace RearLight
 		__asm mov eax, [ebp + 0x49a8]
 		__asm cmp eax, -1
 		__asm jmp lampMaterialJumpBack
-	}
-
-	// A named set's lights: one per car, each pointing at the set (its glare positions come with the glares)
-	void assignSet(LightSetSettings& lightSet, vector<RearLight>& lights, int numCars)
-	{
-		lights.resize(numCars > 0 ? numCars : 0);
-
-		for (RearLight& light : lights)
-		{
-			light.setSettings(lightSet);
-		}
 	}
 
 	__declspec(naked) void rearLightFunction()
@@ -1240,7 +1281,7 @@ namespace RearLight
 
 		for (size_t set = 0; set < namedSets.size(); set++)
 		{
-			assignSet(namedSets[set], lights[MAIN_SET + 1 + set], numCars);
+			resolveGlarePositions(namedSets[set], lights[MAIN_SET + 1 + set], numCars);
 		}
 
 		// Named sets also take the light over
@@ -1306,8 +1347,19 @@ namespace RearLight
 
 		OutputGP4PPDebugString("Rear Light patch : " + string(rearLightCall ? "Applied" : "Not applied"));
 
+		// Named sets' glares: only from their auto position or positions, never GP4's point
+		bool setGlares = false;
+
+		for (const LightSetSettings& lightSet : namedSets)
+		{
+			setGlares = setGlares || (rearLightCall && lightSet.maxGlares > 0);
+
+			OutputGP4PPDebugString(lightSet.name + " - Glares : " + (lightSet.maxGlares > 0 ? "up to " + to_string(lightSet.maxGlares) + " per car" :
+				string("none (no GlareAutoPosition or GlarePosition)")));
+		}
+
 		// Glare colour, size and intensity per state: needs GP4++'s rear light states and the glare fog fix hooks (colour mode)
-		if (mainSet.glareDiffersFromGP4())
+		if (mainSet.glareDiffersFromGP4() || setGlares)
 		{
 			bool glareCode = rearLightCall && glareCalls
 				&& MemUtils::bytesMatch(glareColourAddress, glareColourBytes)
@@ -1327,8 +1379,8 @@ namespace RearLight
 
 			OutputGP4PPDebugString("Rear Light Glare patch : " + string(glareCode ? "Applied" : "Not applied"));
 
-			// Glare positions: GP4's glare draw once per position, each pass with its own anchor
-			if (mainSet.glareLayoutSet)
+			// Glare positions and named sets: GP4's glare draw once per set and position, each pass with its own anchor
+			if (mainSet.glareLayoutSet || setGlares)
 			{
 				bool positionsCode = glareCode
 					&& MemUtils::isCallTo(glareDrawCall, DrawCarRearLightGlows)
@@ -1344,8 +1396,15 @@ namespace RearLight
 
 				glarePositionsPatched = positionsCode;
 
-				OutputGP4PPDebugString("Rear Light Glare Positions : " + string(positionsCode ? "Applied" : "Not applied") +
-					(positionsCode ? " (up to " + to_string(maxGlares) + " per car)" : ""));
+				size_t numPasses = mainSet.maxGlares;
+
+				for (const LightSetSettings& lightSet : namedSets)
+				{
+					numPasses += lightSet.maxGlares;
+				}
+
+				OutputGP4PPDebugString("Rear Light Glares : " + string(positionsCode ? "Applied" : "Not applied") +
+					(positionsCode ? " (up to " + to_string(numPasses) + " passes)" : ""));
 			}
 		}
 	}

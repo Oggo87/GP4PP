@@ -98,6 +98,7 @@ namespace RearLight
 		IniFile carIni;
 		bool carIniLoaded = false;
 		bool glareLayoutSet = false;			// resolved: positions or per-car / per-glare sizes, global or in the per-car file
+		size_t maxGlares = 1;					// resolved: the most glares a car has, one glare pass each (a named set: 0 without positions)
 
 		// The running light's intensity only counts with the running light on, its default is not GP4's
 		bool intensityDiffersFromGP4() const
@@ -282,7 +283,7 @@ namespace RearLight
 		const LightSetSettings* settings = nullptr;	// the light's set, given to every car before any hook runs
 		ObjectIndices lampObjects;				// the lamp object GP4++ shows or hides for this light: a named set's lamp, or for the
 												// main set rear_light_on, hidden when another object is the lamp
-		bool lampShown = false;					// a named set's lamp is lit: when not, GP4++ hides it again as the body is drawn
+		bool lit = false;						// a named set's light is on: its glare passes draw it, and its lamp is hidden again as the body is drawn when not
 
 	public:
 
@@ -359,14 +360,14 @@ namespace RearLight
 			return lampObjects;
 		}
 
-		void setLampShown(bool shown)
+		void setLit(bool on)
 		{
-			lampShown = shown;
+			lit = on;
 		}
 
-		bool isLampShown() const
+		bool isLit() const
 		{
-			return lampShown;
+			return lit;
 		}
 
 		void setGlarePositions(bool autoPosition, const std::vector<GlarePoint>& points, float size)
