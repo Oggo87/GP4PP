@@ -34,6 +34,8 @@ namespace RearLight
 	const BYTE rearLightObjectDrawnBytes[] = { 0x8b, 0x8d, 0xa8, 0x49, 0x00, 0x00, 0x51 };	// mov ecx, [ebp+0x49a8]; push ecx
 	DWORD lampNamePushAddress = 0x004866a1;			// CGP4Car::CGP4Car: push "rear_light_on" for GetObjectIndexByName (rearLightObjectIndex_0x49a8)
 	const BYTE lampNamePushBytes[] = { 0x68, 0x34, 0x4e, 0x64, 0x00 };	// push 0x00644e34
+	DWORD lampMaterialAddress = 0x00486889;			// CGP4Car::CGP4Car, per body LOD after the lamp material: mov eax, [ebp+0x49a8]; cmp eax, -1
+	const BYTE lampMaterialBytes[] = { 0x8b, 0x85, 0xa8, 0x49, 0x00, 0x00, 0x83, 0xf8, 0xff };	// ESI = the LOD mesh, EDI = its lamp material slot
 	DWORD glareFlushCall = 0x0048d584;				// DrawCarRearLightGlows: call FlushQueuedStates before the glare draw
 	DWORD glareLightingRestoreCall = 0x0048d5ab;	// DrawCarRearLightGlows: QueueRenderState(D3DRS_LIGHTING, old value) after the draw
 	DWORD glareColourAddress = 0x0048cf03;			// DrawCarRearLightGlows: fld [esp+0x1c]; mov edi, eax; shl edi, 24; or edi, 0xffffff (vertex colour)
@@ -53,6 +55,7 @@ namespace RearLight
 	DWORD glareAnchorJumpBack = 0x0048ce21;
 	DWORD rearLightObjectDrawnJumpBack = 0x00487ab6;
 	DWORD rearLightObjectDrawnSkip = 0x00487ac0;	// past the call: the brake glows
+	DWORD lampMaterialJumpBack = 0x00486892;		// GP4's jz past its own lamp
 
 	//Function Addresses
 	DWORD IsRearLightOn = 0x00510778;	// IsCarRearLightOn?(ESI = CarDynamicData, EAX = car index): GP4's pit limiter blink, else its rain light
@@ -104,7 +107,9 @@ namespace RearLight
 	//static Random Number Generator for random time offsets
 	std::mt19937 Blinker::rng(static_cast<unsigned>(std::chrono::steady_clock::now().time_since_epoch().count()));
 
-	vector<RearLight> rearLights;		// one per car, sized with GP4's car count
+	// [set][car]: set 0 is [RearLight], then the named sets in order. Sized with GP4's car count; each light points at its set
+	vector<vector<RearLight>> lights(1);
+	const size_t MAIN_SET = 0;
 
 	DWORD glareSavedFog = 0;
 
@@ -116,6 +121,8 @@ namespace RearLight
 	// The lamp: GP4 draws rear_light_on with an emissive material, so both car shaders use its object's glow value,
 	// TEXTUREFACTOR grey = (1 - value) * 255. GP4 writes that value for the brake glows only, so the lamp is always at full
 	const DWORD CAR_REAR_LIGHT_OBJECT = 0x49a8;	// rearLightObjectIndex_0x49a8, looked up in LOD 0 and used by GP4 for every LOD
+	const DWORD CAR_GP4_LIGHTS_FIRST = 0x49ac;	// GP4's other light and cockpit objects' indices (LOD 0's): the 4 brake glows,
+	const DWORD CAR_GP4_LIGHTS_LAST = 0x49c8;	// z_cockpit_insert, the visor and the mirrors
 	const DWORD CAR_REAR_LIGHT_ON = 0x49d0;		// rearLightOn_0x49d0, byte: DrawCarRearLightGlows draws the car's glare when set
 
 	// Glare positions: GP4 draws one glare per car at a fixed point. More are drawn by calling its glare draw once per position,
@@ -134,8 +141,9 @@ namespace RearLight
 	// The glare's vertex colour: GP4's alpha times the intensity of the car's state, its set's colour or GP4's white
 	DWORD __cdecl glareVertexColour(DWORD car, DWORD alpha)
 	{
-		const LightSetSettings& lightSet = (car < rearLights.size()) ? rearLights[car].getSettings() : mainSet;
-		float intensity = (car < rearLights.size()) ? lightSet.intensity[rearLights[car].getShownState()] : 1.0f;
+		vector<RearLight>& mainLights = lights[MAIN_SET];
+		const LightSetSettings& lightSet = (car < mainLights.size()) ? mainLights[car].getSettings() : mainSet;
+		float intensity = (car < mainLights.size()) ? lightSet.intensity[mainLights[car].getShownState()] : 1.0f;
 		DWORD a = static_cast<DWORD>((std::min)(255.0f, alpha * intensity));
 		DWORD rgb = lightSet.glareColourSet ? (lightSet.glareColour.getColour() & 0xffffff) : 0xffffff;
 
@@ -169,13 +177,14 @@ namespace RearLight
 	size_t carGlareCount(unsigned int car)
 	{
 		GlarePoint centre;
+		vector<RearLight>& mainLights = lights[MAIN_SET];
 
-		if (car >= rearLights.size() || (rearLights[car].isGlareAuto() && lampCentre(car, centre.xyz)))
+		if (car >= mainLights.size() || (mainLights[car].isGlareAuto() && lampCentre(car, centre.xyz)))
 		{
 			return 1;
 		}
 
-		return (std::max)(static_cast<size_t>(1), rearLights[car].getGlarePoints().size());
+		return (std::max)(static_cast<size_t>(1), mainLights[car].getGlarePoints().size());
 	}
 
 	// The glare's point for this pass, in car space: GP4 then moves it with the car (and mirrors it for the reflections).
@@ -184,13 +193,15 @@ namespace RearLight
 	{
 		currentGlareSize = mainSet.glareSize;
 
-		if (car < rearLights.size())
+		vector<RearLight>& mainLights = lights[MAIN_SET];
+
+		if (car < mainLights.size())
 		{
-			const vector<GlarePoint>& points = rearLights[car].getGlarePoints();
+			const vector<GlarePoint>& points = mainLights[car].getGlarePoints();
 
-			currentGlareSize = rearLights[car].getGlareSize();
+			currentGlareSize = mainLights[car].getGlareSize();
 
-			if (rearLights[car].isGlareAuto() && glarePass == 0 && lampCentre(car, anchor))
+			if (mainLights[car].isGlareAuto() && glarePass == 0 && lampCentre(car, anchor))
 			{
 				return;
 			}
@@ -233,7 +244,7 @@ namespace RearLight
 	// only, and restored after it
 	void __cdecl drawRearLightGlowsFunc(BYTE* device, int skipCar, char reflected)
 	{
-		size_t numCars = rearLights.size();
+		size_t numCars = lights[MAIN_SET].size();
 		vector<size_t> glareCounts(numCars);
 
 		savedRearLightOn.resize(numCars);
@@ -389,10 +400,10 @@ namespace RearLight
 	}
 
 	// Each car's glares, first match wins: its own auto, its own positions, the global auto, the global positions, GP4's point.
-	// Sizes rearLights and gives every car its set: harmless when nothing is hooked, as only the hooks read it
-	void resolveGlarePositions(LightSetSettings& lightSet, int numCars)
+	// Sizes the set's lights and gives every car its set: harmless when nothing is hooked, as only the hooks read them
+	void resolveGlarePositions(LightSetSettings& lightSet, vector<RearLight>& setLights, int numCars)
 	{
-		rearLights.resize(numCars > 0 ? numCars : 0);
+		setLights.resize(numCars > 0 ? numCars : 0);
 		maxGlares = 1;
 
 		const GlarePositions& setPositions = lightSet.glarePositions;
@@ -411,13 +422,13 @@ namespace RearLight
 
 			bool carSet = positions.autoSet || !positions.points.empty() || positions.size > 0.0f;
 
-			rearLights[car].setSettings(lightSet);
+			setLights[car].setSettings(lightSet);
 
 			// The points carry the GlareSize<n> of their own section; the car's GlareSize, else the set's, sizes the rest
-			rearLights[car].setGlarePositions(positions.autoSet ? positions.autoPosition : (positions.points.empty() && setPositions.autoPosition),
+			setLights[car].setGlarePositions(positions.autoSet ? positions.autoPosition : (positions.points.empty() && setPositions.autoPosition),
 				!positions.points.empty() ? positions.points : setPositions.points,
 				positions.size > 0.0f ? positions.size : lightSet.glareSize);
-			maxGlares = (std::max)(maxGlares, rearLights[car].getGlarePoints().size());
+			maxGlares = (std::max)(maxGlares, setLights[car].getGlarePoints().size());
 			anyCarSet = anyCarSet || carSet;
 
 			if (carSet)
@@ -483,11 +494,21 @@ namespace RearLight
 		__asm ret
 	}
 
+	void __cdecl hideSetLampsAtDraw(BYTE* carObject, BYTE* mesh, int lod);
+
 	// Missing rear light fix: GP4 shows / hides the car's rear_light_on without checking it was found, and an index of -1
 	// shows / hides every object of the body LOD with the light. A car without the object keeps its body. EBP = the car,
-	// EAX = the lamp on; GP4 Tweaker's RearLightBrake handler also comes back here
+	// EAX = the lamp on, EDI = the body mesh container, EBX = the LOD; GP4 Tweaker's RearLightBrake handler also comes back here.
+	// Named sets' lamps that are off are hidden first, on every car
 	__declspec(naked) void rearLightObjectDrawnFunction()
 	{
+		__asm pushad
+		__asm push ebx
+		__asm push dword ptr [edi + ebx * 4 + 4]
+		__asm push ebp
+		__asm call hideSetLampsAtDraw
+		__asm add esp, 12
+		__asm popad
 		__asm mov ecx, [ebp + 0x49a8]
 		__asm cmp ecx, -1
 		__asm je skip
@@ -506,6 +527,86 @@ namespace RearLight
 				(carDynData->throttle >= FULL_THROTTLE && carDynData->gear == carDynData->numGears && carDynData->speedDelta <= ERS_FLAT_SPEED_DELTA));
 	}
 
+	// A car's body LOD meshes, NULL when its pointers do not check out
+	BYTE* carBodyMeshes(unsigned int car, BYTE*& carObject)
+	{
+		carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
+
+		return carObject != NULL ? MemUtils::field<BYTE*>(carObject, CAR_BODY_MESHES) : NULL;
+	}
+
+	BYTE* bodyLod(BYTE* meshes, int lod)
+	{
+		return MemUtils::field<BYTE*>(meshes, MESH_CONTAINER_LODS + lod * sizeof(DWORD));
+	}
+
+	// One of GP4's own light or cockpit objects (the brake glows, z_cockpit_insert, the visor, the mirrors), from its LOD 0 index:
+	// GP4 shows / hides them itself, the brake glows after GP4++'s draw-time hide, so they can't be a named set's lamp
+	bool isGP4Light(BYTE* carObject, int lod0Index)
+	{
+		for (DWORD offset = CAR_GP4_LIGHTS_FIRST; lod0Index != -1 && offset <= CAR_GP4_LIGHTS_LAST; offset += sizeof(int))
+		{
+			if (MemUtils::field<int>(carObject, offset) == lod0Index)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// An object's index in each body LOD, found again when the car object changes (cars are rebuilt each session).
+	// True when they were just found
+	bool updateObjectIndices(BYTE* carObject, BYTE* meshes, const char* name, ObjectIndices& indices)
+	{
+		if (indices.carObject == carObject)
+		{
+			return false;
+		}
+
+		indices.carObject = carObject;
+
+		for (int lod = 0; lod < REAR_LIGHT_LODS; lod++)
+		{
+			BYTE* mesh = bodyLod(meshes, lod);
+
+			indices.lod[lod] = mesh != NULL ? static_cast<int>(GetObjectIndexByNameFunc(mesh, name)) : -1;
+		}
+
+		return true;
+	}
+
+	// An object's record in a mesh, NULL when out of range or without its data
+	BYTE* objectRecord(BYTE* mesh, int objectIndex)
+	{
+		if (MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) == NULL || (DWORD)objectIndex >= MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS))
+		{
+			return NULL;
+		}
+
+		BYTE* record = MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) + objectIndex * MESH_OBJECT_SIZE;
+
+		return MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA) != NULL ? record : NULL;
+	}
+
+	// A lamp-material object's brightness: both car shaders draw it at full brightness less (1 - intensity)
+	void setObjectIntensity(BYTE* record, float intensity)
+	{
+		CGP4MeshShaderData* shaderData = MemUtils::field<CGP4MeshShaderData*>(MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA), OBJECT_DATA_SHADER_DATA);
+
+		if (shaderData == NULL)
+		{
+			return;
+		}
+
+		float invGlow = 1.0f - (std::min)(1.0f, intensity);
+		CGP4MeshShaderData& object = shaderData[MemUtils::field<int>(record, MESH_OBJECT_INDEX)];
+
+		// Each car shader reads only its own value
+		memcpy(&object.params[CAR_PARAM_ADVANCED_INV_GLOW], &invGlow, sizeof(float));
+		memcpy(&object.params[CAR_PARAM_INV_GLOW], &invGlow, sizeof(float));
+	}
+
 	// The car's body meshes and its lamp's object index (LOD 0's), false when the car's pointers do not check out
 	bool carRearLightObject(unsigned int car, BYTE*& meshes, int& objectIndex)
 	{
@@ -520,9 +621,10 @@ namespace RearLight
 	// The lamp's object record in a LOD's mesh, NULL when that mesh has no lamp object (LampObject) at the index
 	BYTE* rearLightRecord(BYTE* meshes, int lod, int objectIndex)
 	{
-		BYTE* mesh = MemUtils::field<BYTE*>(meshes, MESH_CONTAINER_LODS + lod * sizeof(DWORD));
+		BYTE* mesh = bodyLod(meshes, lod);
+		BYTE* record = mesh != NULL ? objectRecord(mesh, objectIndex) : NULL;
 
-		if (mesh == NULL || MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) == NULL || (DWORD)objectIndex >= MemUtils::field<DWORD>(mesh, MESH_NUM_OBJECTS))
+		if (record == NULL)
 		{
 			return NULL;
 		}
@@ -530,14 +632,7 @@ namespace RearLight
 		// GP4 uses LOD 0's index on every LOD: only the lamp itself, should a LOD have its objects in another order
 		const char* name = meshObjectName(mesh, objectIndex);
 
-		if (name == NULL || _stricmp(name, mainSet.lampObject.c_str()) != 0)
-		{
-			return NULL;
-		}
-
-		BYTE* record = MemUtils::field<BYTE*>(mesh, MESH_OBJECTS) + objectIndex * MESH_OBJECT_SIZE;
-
-		return MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA) != NULL ? record : NULL;
+		return name != NULL && _stricmp(name, mainSet.lampObject.c_str()) == 0 ? record : NULL;
 	}
 
 	// The lamp's centre in car space (its bounds centre in LOD 0, already in the frame the body is drawn in), false when not found
@@ -569,29 +664,14 @@ namespace RearLight
 			return;
 		}
 
-		float invGlow = 1.0f - (std::min)(1.0f, intensity);
-
 		for (int lod = 0; lod < REAR_LIGHT_LODS; lod++)
 		{
 			BYTE* record = rearLightRecord(meshes, lod, objectIndex);
 
-			if (record == NULL)
+			if (record != NULL)
 			{
-				continue;
+				setObjectIntensity(record, intensity);
 			}
-
-			CGP4MeshShaderData* shaderData = MemUtils::field<CGP4MeshShaderData*>(MemUtils::field<BYTE*>(record, MESH_OBJECT_DATA), OBJECT_DATA_SHADER_DATA);
-
-			if (shaderData == NULL)
-			{
-				continue;
-			}
-
-			CGP4MeshShaderData& lamp = shaderData[MemUtils::field<int>(record, MESH_OBJECT_INDEX)];
-
-			// Each car shader reads only its own value
-			memcpy(&lamp.params[CAR_PARAM_ADVANCED_INV_GLOW], &invGlow, sizeof(float));
-			memcpy(&lamp.params[CAR_PARAM_INV_GLOW], &invGlow, sizeof(float));
 		}
 	}
 
@@ -600,34 +680,22 @@ namespace RearLight
 	// session), when a car without the lamp object is also logged
 	void hideGP4Lamp(unsigned int car, ObjectIndices& gp4Lamp)
 	{
-		BYTE* carObject = MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD));
-		BYTE* meshes = carObject != NULL ? MemUtils::field<BYTE*>(carObject, CAR_BODY_MESHES) : NULL;
+		BYTE* carObject;
+		BYTE* meshes = carBodyMeshes(car, carObject);
 
 		if (meshes == NULL)
 		{
 			return;
 		}
 
-		if (gp4Lamp.carObject != carObject)
+		if (updateObjectIndices(carObject, meshes, GP4_REAR_LIGHT_OBJECT, gp4Lamp) && MemUtils::field<int>(carObject, CAR_REAR_LIGHT_OBJECT) == -1)
 		{
-			gp4Lamp.carObject = carObject;
-
-			for (int lod = 0; lod < REAR_LIGHT_LODS; lod++)
-			{
-				BYTE* mesh = MemUtils::field<BYTE*>(meshes, MESH_CONTAINER_LODS + lod * sizeof(DWORD));
-
-				gp4Lamp.lod[lod] = mesh != NULL ? static_cast<int>(GetObjectIndexByNameFunc(mesh, GP4_REAR_LIGHT_OBJECT)) : -1;
-			}
-
-			if (MemUtils::field<int>(carObject, CAR_REAR_LIGHT_OBJECT) == -1)
-			{
-				OutputGP4PPDebugString("Rear Light - car " + to_string(car + 1) + " : lamp object '" + mainSet.lampObject + "' not found, glare only");
-			}
+			OutputGP4PPDebugString("Rear Light - car " + to_string(car + 1) + " : lamp object '" + mainSet.lampObject + "' not found, glare only");
 		}
 
 		for (int lod = 0; lod < REAR_LIGHT_LODS; lod++)
 		{
-			BYTE* mesh = MemUtils::field<BYTE*>(meshes, MESH_CONTAINER_LODS + lod * sizeof(DWORD));
+			BYTE* mesh = bodyLod(meshes, lod);
 
 			if (mesh != NULL && gp4Lamp.lod[lod] != -1)
 			{
@@ -636,22 +704,9 @@ namespace RearLight
 		}
 	}
 
-	// car: the physics data's car in GP4's car order (arr_Cars, the glare's lod entries), as GP4's renderer matches them
-	int calcRearLightState(CarDynamicData* carDynData)
+	// A light's state from its own set's settings, highest first; true when it is lit
+	bool updateLight(RearLight& light, CarDynamicData* carDynData, bool wet)
 	{
-		unsigned int car = static_cast<unsigned int>(carDynData->id & 0x3f) - 1;
-
-		// GP4's rain light (IsCarRainLightOn?): on while the car's wheels are wet (with GP4++'s fix)
-		bool wet = carDynData->flags_0x230.rainLightOn;
-
-		// Only if GP4's car is not one of the cars read at load, or GP4 does not render this physics slot (parked in its garage,
-		// as unused slots are, with the id of a car from an earlier session): GP4's rain light, the car's light is left alone
-		if (car >= rearLights.size() || carDynData->flags_0x07A.parkedInGarage)
-		{
-			return wet ? 1 : 0;
-		}
-
-		RearLight& light = rearLights[car];
 		const LightSetSettings& lightSet = light.getSettings();
 
 		// Before the priority chain, so the ERS timing keeps running while a higher state shows
@@ -679,11 +734,83 @@ namespace RearLight
 			light.setState(OFF);
 		}
 
-		bool on = light.update();
+		return light.update();
+	}
+
+	// A named set's lamp: shown with its light on each body LOD that has it, at its state's intensity (GP4 never sets these
+	// objects' glow, so it is written whenever they show). It goes with the body, not with GP4's rear-part damage
+	void showSetLamp(unsigned int car, RearLight& light, bool on)
+	{
+		const LightSetSettings& lightSet = light.getSettings();
+		BYTE* carObject = NULL;
+		BYTE* meshes = lightSet.lampUsed ? carBodyMeshes(car, carObject) : NULL;
+
+		if (meshes == NULL)
+		{
+			return;
+		}
+
+		ObjectIndices& lamp = light.getLampObjects();
+
+		if (updateObjectIndices(carObject, meshes, lightSet.lampObject.c_str(), lamp))
+		{
+			if (isGP4Light(carObject, lamp.lod[0]))
+			{
+				std::fill(std::begin(lamp.lod), std::end(lamp.lod), -1);
+				OutputGP4PPDebugString(lightSet.name + " - car " + to_string(car + 1) + " : lamp object '" + lightSet.lampObject + "' is one of GP4's own lights, glare only");
+			}
+			else if (std::all_of(std::begin(lamp.lod), std::end(lamp.lod), [](int index) { return index == -1; }))
+			{
+				OutputGP4PPDebugString(lightSet.name + " - car " + to_string(car + 1) + " : lamp object '" + lightSet.lampObject + "' not found, glare only");
+			}
+		}
+
+		// Shown here; when off, hidden again as the body is drawn (hideSetLampsAtDraw)
+		light.setLampShown(on);
+
+		for (int lod = 0; lod < REAR_LIGHT_LODS; lod++)
+		{
+			BYTE* mesh = bodyLod(meshes, lod);
+			BYTE* record = (mesh != NULL && lamp.lod[lod] != -1) ? objectRecord(mesh, lamp.lod[lod]) : NULL;
+
+			if (record == NULL)
+			{
+				continue;
+			}
+
+			SetObjectVisibleFunc(mesh, on, lamp.lod[lod]);
+
+			if (on)
+			{
+				setObjectIntensity(record, lightSet.intensity[light.getShownState()]);
+			}
+		}
+	}
+
+	// car: the physics data's car in GP4's car order (arr_Cars, the glare's lod entries), as GP4's renderer matches them
+	int calcRearLightState(CarDynamicData* carDynData)
+	{
+		unsigned int car = static_cast<unsigned int>(carDynData->id & 0x3f) - 1;
+
+		// GP4's rain light (IsCarRainLightOn?): on while the car's wheels are wet (with GP4++'s fix)
+		bool wet = carDynData->flags_0x230.rainLightOn;
+
+		// Only if GP4's car is not one of the cars read at load, or GP4 does not render this physics slot (parked in its garage,
+		// as unused slots are, with the id of a car from an earlier session): GP4's rain light, the car's light is left alone
+		vector<RearLight>& mainLights = lights[MAIN_SET];
+
+		if (car >= mainLights.size() || carDynData->flags_0x07A.parkedInGarage)
+		{
+			return wet ? 1 : 0;
+		}
+
+		RearLight& light = mainLights[car];
+		const LightSetSettings& lightSet = light.getSettings();
+		bool on = updateLight(light, carDynData, wet);
 
 		if (!lightSet.lampIsGP4s())
 		{
-			hideGP4Lamp(car, light.getGP4LampIndices());
+			hideGP4Lamp(car, light.getLampObjects());
 		}
 
 		// Off, GP4 does not draw the lamp
@@ -692,7 +819,90 @@ namespace RearLight
 			setLampIntensity(car, lightSet.intensity[light.getShownState()]);
 		}
 
-		return on;
+		// Named sets: their own state and lamp for the same car
+		for (size_t set = MAIN_SET + 1; set < lights.size(); set++)
+		{
+			if (car < lights[set].size())
+			{
+				showSetLamp(car, lights[set][car], updateLight(lights[set][car], carDynData, wet));
+			}
+		}
+
+		return on;	// the main set's: GP4's rearLightOn_0x49d0, its lamp and glare
+	}
+
+	// Named sets' lamps that are off, hidden again as the car's body LOD is drawn: GP4's Draw? shows the car parts' objects
+	// (wings, fins, sidepods, ...) after the race update, so a part used as a lamp would always show. Hiding only, so a lamp
+	// on a part still goes with its part
+	void __cdecl hideSetLampsAtDraw(BYTE* carObject, BYTE* mesh, int lod)
+	{
+		if (mesh == NULL || lod < 0 || lod >= REAR_LIGHT_LODS)
+		{
+			return;
+		}
+
+		for (size_t set = MAIN_SET + 1; set < lights.size(); set++)
+		{
+			for (RearLight& light : lights[set])
+			{
+				const ObjectIndices& lamp = light.getLampObjects();
+
+				if (lamp.carObject == carObject)
+				{
+					if (!light.isLampShown() && lamp.lod[lod] != -1)
+					{
+						SetObjectVisibleFunc(mesh, FALSE, lamp.lod[lod]);
+					}
+
+					break;
+				}
+			}
+		}
+	}
+
+	// Named sets' lamps get the lamp material GP4 has just made for this body LOD: unlit, so they stay bright at night and take
+	// the intensity. Each set's object is looked up in this LOD; GP4's own lights are left alone (checked on LOD 0, as GP4 keeps them)
+	void __cdecl assignSetLampMaterial(BYTE* carObject, BYTE* mesh, int slot)
+	{
+		BYTE* meshes = MemUtils::field<BYTE*>(carObject, CAR_BODY_MESHES);
+		BYTE* lod0 = meshes != NULL ? bodyLod(meshes, 0) : NULL;
+
+		for (const LightSetSettings& lightSet : namedSets)
+		{
+			int index = lightSet.lampUsed ? static_cast<int>(GetObjectIndexByNameFunc(mesh, lightSet.lampObject.c_str())) : -1;
+			int lod0Index = (index != -1 && lod0 != NULL) ? static_cast<int>(GetObjectIndexByNameFunc(lod0, lightSet.lampObject.c_str())) : -1;
+
+			if (index != -1 && !isGP4Light(carObject, lod0Index))
+			{
+				SetObjectMaterialSlotFunc(mesh, index, slot);
+			}
+		}
+	}
+
+	// ESI = the body LOD mesh, EDI = its lamp material slot, EBP = the car; GP4's mov / cmp redone, its jz is the jump back
+	__declspec(naked) void lampMaterialFunction()
+	{
+		__asm pushad
+		__asm push edi
+		__asm push esi
+		__asm push ebp
+		__asm call assignSetLampMaterial
+		__asm add esp, 12
+		__asm popad
+		__asm mov eax, [ebp + 0x49a8]
+		__asm cmp eax, -1
+		__asm jmp lampMaterialJumpBack
+	}
+
+	// A named set's lights: one per car, each pointing at the set (its glare positions come with the glares)
+	void assignSet(LightSetSettings& lightSet, vector<RearLight>& lights, int numCars)
+	{
+		lights.resize(numCars > 0 ? numCars : 0);
+
+		for (RearLight& light : lights)
+		{
+			light.setSettings(lightSet);
+		}
 	}
 
 	__declspec(naked) void rearLightFunction()
@@ -1024,9 +1234,17 @@ namespace RearLight
 		// Before the check: per-car glare positions alone also take the light over
 		int numCars = readNumCars();
 
-		resolveGlarePositions(mainSet, numCars);
+		lights.assign(1 + namedSets.size(), vector<RearLight>());
 
-		if (!mainSet.differsFromGP4())
+		resolveGlarePositions(mainSet, lights[MAIN_SET], numCars);
+
+		for (size_t set = 0; set < namedSets.size(); set++)
+		{
+			assignSet(namedSets[set], lights[MAIN_SET + 1 + set], numCars);
+		}
+
+		// Named sets also take the light over
+		if (!mainSet.differsFromGP4() && namedSets.empty())
 		{
 			OutputGP4PPDebugString("Rear Light patch : Not needed (settings match GP4)");
 			return;
@@ -1036,8 +1254,6 @@ namespace RearLight
 
 		if (rearLightCall)
 		{
-			rearLights.resize(numCars);
-
 			MemUtils::rerouteFunction(rearLightFunctionAddress, PtrToUlong(rearLightFunction), VAR_NAME(rearLightFunction));
 		}
 
@@ -1059,6 +1275,33 @@ namespace RearLight
 			}
 
 			OutputGP4PPDebugString("Rear Light Lamp Object : " + string(lampCode ? "Applied" : "Not applied"));
+		}
+
+		// Named sets' lamps: not the main rear light's object, which GP4 shows and hides itself
+		bool anySetLamp = false;
+
+		for (LightSetSettings& lightSet : namedSets)
+		{
+			lightSet.lampUsed = rearLightCall && !lightSet.lampObject.empty() && _stricmp(lightSet.lampObject.c_str(), mainSet.lampObject.c_str()) != 0;
+			anySetLamp = anySetLamp || lightSet.lampUsed;
+
+			if (rearLightCall && !lightSet.lampObject.empty() && !lightSet.lampUsed)
+			{
+				OutputGP4PPDebugString(lightSet.name + " - Lamp Object : the main rear light's, ignored");
+			}
+		}
+
+		if (anySetLamp)
+		{
+			bool materialCode = MemUtils::bytesMatch(lampMaterialAddress, lampMaterialBytes);
+
+			if (materialCode)
+			{
+				MemUtils::rerouteFunction(lampMaterialAddress, PtrToUlong(lampMaterialFunction), sizeof(lampMaterialBytes), VAR_NAME(lampMaterialFunction));
+			}
+
+			// Without the material the lamps are still shown and hidden, lit by the scene as modelled
+			OutputGP4PPDebugString("Rear Light Set Lamps : " + string(materialCode ? "Applied" : "Not applied (no glow)"));
 		}
 
 		OutputGP4PPDebugString("Rear Light patch : " + string(rearLightCall ? "Applied" : "Not applied"));

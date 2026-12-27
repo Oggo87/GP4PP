@@ -104,6 +104,7 @@ namespace GP4PP
 	typedef void(__thiscall* PrepareMeshType)(BYTE*, int, int);
 	typedef DWORD(__thiscall* GetObjectIndexByNameType)(BYTE*, const char*);
 	typedef void(__thiscall* SetObjectVisibleType)(BYTE*, int, int);
+	typedef void(__thiscall* SetObjectMaterialSlotType)(BYTE*, int, int);
 	typedef void(__thiscall* ApplyShaderToObjectType)(BYTE*, BYTE*, int, int);
 	typedef BYTE* (__cdecl* GetShaderType)(int);
 	typedef void(__thiscall* MeshSetTransformType)(BYTE*, const D3DMATRIX*, int);
@@ -119,6 +120,8 @@ namespace GP4PP
 	const PrepareMeshType PrepareMeshFunc = (PrepareMeshType)0x00457810;
 	const GetObjectIndexByNameType GetObjectIndexByNameFunc = (GetObjectIndexByNameType)0x00457200;
 	const SetObjectVisibleType SetObjectVisibleFunc = (SetObjectVisibleType)0x00457660;
+	// CGP4Mesh::meth_0x459600(objectIndex, slot): the material slot of every draw group of the object, in every FVF block
+	const SetObjectMaterialSlotType SetObjectMaterialSlotFunc = (SetObjectMaterialSlotType)0x00459600;
 	const ApplyShaderToObjectType ApplyShaderToObjectFunc = (ApplyShaderToObjectType)0x00457260;
 	const GetShaderType GetShaderFunc = (GetShaderType)0x0045ee70;
 	const MeshSetTransformType MeshSetTransformFunc = (MeshSetTransformType)0x004578c0;

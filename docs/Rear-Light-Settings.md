@@ -167,6 +167,33 @@ Example - The car models' `tail_lamp` object as the rear light
 LampObject = tail_lamp
 ```
 
+## Light Sets
+
+Besides the rear light, up to 4 more lights can be added to every car, each in its own `[RearLight.<Name>]` section, with `<Name>` any name that says what the light is for, for example `[RearLight.Mirror]`. Each set lights its own object of the car models, see [LampObject](#LampObject), following its own states.
+
+A set takes the same settings as `[RearLight]`, with these differences:
+
+* Every state is off unless enabled in the set's section, including `WetWeather` and `PitLimiter`, so a set does only what its section says
+* `LampObject` has no default: when it is missing or empty, the set has no lamp
+* `Ini` has no default: when it is missing or empty, the set has no per-car settings file
+
+Set names are not case-sensitive (`[RearLight.Mirror]` and `[RearLight.mirror]` are the same set) and are shown in lowercase in the GP4++ log. Sets are handled in alphabetical order; sections without a name (`[RearLight.]`) and sets after the 4th are ignored, and noted in the GP4++ log.
+
+A set's lamp is shown with the body of the car and stays bright at night, like the rear light, but it isn't hidden when the rear of the car is damaged. The car's parts can be used as lamps too (for example `upper_rear_wing`): such a lamp goes with its part when the part is lost. Cars whose model doesn't have the set's object are noted in the GP4++ log. Objects that GP4 lights itself can't be used for sets: the rear light's own object (see [LampObject](#LampObject)), the `*_brakeglow` objects and the `z_cockpit_*` objects. They are ignored and noted in the GP4++ log.
+
+Any set makes GP4++ control the rear light, even when the `[RearLight]` settings are the defaults.
+
+Example - A light on each wing mirror, blinking while braking and in the wet
+
+```ini
+[RearLight.Mirror]
+LampObject = mirror_light
+Brake = true
+WetWeather = true
+WetWeatherBlinking = true
+WetWeatherPeriod = 125
+```
+
 ## Glare
 
 These settings control the glare, the glow GP4 draws around the rear light while it is on. GP4 makes the glare larger and stronger in fog and fades it with distance; these settings scale GP4's own values. The defaults are GP4's own glare.

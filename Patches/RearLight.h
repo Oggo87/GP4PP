@@ -87,6 +87,7 @@ namespace RearLight
 
 		// Lamp: the car models' object lit as the rear light
 		std::string lampObject = GP4_REAR_LIGHT_OBJECT;
+		bool lampUsed = false;					// resolved: a named set's lamp object, set and not the main rear light's
 
 		// Glare: colour, size, positions for every car, and the per-car file
 		bool glareColourSet = false;
@@ -279,7 +280,9 @@ namespace RearLight
 		std::vector<GlarePoint> glarePoints;	// the car's entries, else the global ones; none = GP4's point
 		float glareSize = 1.0f;					// the car's GlareSize, else the global one: glares without their own size
 		const LightSetSettings* settings = nullptr;	// the light's set, given to every car before any hook runs
-		ObjectIndices gp4Lamp;					// rear_light_on, to hide when another object is the lamp
+		ObjectIndices lampObjects;				// the lamp object GP4++ shows or hides for this light: a named set's lamp, or for the
+												// main set rear_light_on, hidden when another object is the lamp
+		bool lampShown = false;					// a named set's lamp is lit: when not, GP4++ hides it again as the body is drawn
 
 	public:
 
@@ -351,9 +354,19 @@ namespace RearLight
 			return *settings;
 		}
 
-		ObjectIndices& getGP4LampIndices()
+		ObjectIndices& getLampObjects()
 		{
-			return gp4Lamp;
+			return lampObjects;
+		}
+
+		void setLampShown(bool shown)
+		{
+			lampShown = shown;
+		}
+
+		bool isLampShown() const
+		{
+			return lampShown;
 		}
 
 		void setGlarePositions(bool autoPosition, const std::vector<GlarePoint>& points, float size)
