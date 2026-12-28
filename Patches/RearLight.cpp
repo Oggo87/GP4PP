@@ -8,6 +8,7 @@
 #include "../Utils/D3DTypes.h"
 #include "../Utils/BGRA.h"
 #include "../Utils/Tweaker.h"
+#include "../Utils/GP4Session.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include<algorithm>
 #include<vector>
@@ -92,7 +93,6 @@ namespace RearLight
 	//Parameters
 	unsigned short maxBrakeValue = 0x4000;
 	const int32_t ONE_FOOT_PER_SECOND = 0x400000;	// CarDynamicData speed units
-	const DWORD RACE_CLOCK_MS = 0x0066d814;			// g_raceClockMs: GP4's race clock, stops while paused
 
 	// ERS charging, from GP4's own driving (measured over 3 laps, 3 AI cars: on about a third of the lap, in 7..9 periods of about 3 s)
 	const int32_t ERS_MIN_SPEED = static_cast<int32_t>(80 / 1.09728 * ONE_FOOT_PER_SECOND);	// 80 km/h
@@ -778,16 +778,50 @@ namespace RearLight
 		}
 	}
 
+	// Slow: below SlowSpeed on track. Not in the pit lane or the qualifying garage, nor in a race from the start sound until the
+	// cars are under way, 1.5 s after the lights go out
+	bool isSlowCondition(CarDynamicData* carDynData, const LightSetSettings& lightSet)
+	{
+		if (carDynData->pitFlags.inPitLane || carDynData->flags_0x07B.inQualifyingGarage || GP4PP::inRaceStart(GP4PP::START_STEP_LIGHTS_OUT))
+		{
+			return false;
+		}
+
+		int32_t speed = static_cast<int32_t>(carDynData->speed.speedInt);	// negative when reversing
+
+		return speed > -lightSet.slowSpeed && speed < lightSet.slowSpeed;
+	}
+
+	// Grid neutral: in a race, from the car's engine start (GP4 starts each car's at its own time after the start sound) until it
+	// engages first gear. GP4 keeps AI cars in gear all along, so they engage it as the first red light comes on; human cars when
+	// they do, at the latest when the lights go out. Not from the pit lane
+	bool isGridNeutral(CarDynamicData* carDynData)
+	{
+		if (!GP4PP::inRaceStart(GP4PP::START_STEP_ALL_LIGHTS) || !carDynData->flags_0x07B.engineRunning || carDynData->pitFlags.inPitLane)
+		{
+			return false;
+		}
+
+		return carDynData->flags_0x0E5.CC ? GP4PP::startLightsLit() == 0 : static_cast<int8_t>(carDynData->currentGear) == 0;
+	}
+
 	// A light's state from its own set's settings, highest first; true when it is lit
 	bool updateLight(RearLight& light, CarDynamicData* carDynData, bool wet)
 	{
 		const LightSetSettings& lightSet = light.getSettings();
 
 		// Before the priority chain, so the ERS timing keeps running while a higher state shows
-		bool chargingERS = lightSet.chargeERS &&
-			light.updateChargingERS(isChargingConditionERS(carDynData), MemUtils::addressToValue<DWORD>(RACE_CLOCK_MS));
+		bool chargingERS = lightSet.chargeERS && light.updateChargingERS(isChargingConditionERS(carDynData), GP4PP::raceClockMs());
 
-		if (lightSet.brake && (carDynData->brake > lightSet.minBrakeValue))
+		if (lightSet.slow && isSlowCondition(carDynData, lightSet))
+		{
+			light.setState(SLOW);
+		}
+		else if (lightSet.gridNeutral && isGridNeutral(carDynData))
+		{
+			light.setState(GRID_NEUTRAL);
+		}
+		else if (lightSet.brake && (carDynData->brake > lightSet.minBrakeValue))
 		{
 			light.setState(BRAKE);
 		}
@@ -1134,6 +1168,64 @@ namespace RearLight
 			}
 		}
 
+		// Warning states: enabled, blinking, period, as the states above
+		auto readWarningState = [&](const string& key, const string& label, bool& enabled, bool& blinking, int& periodMs)
+		{
+			try
+			{
+				enabled = ini[section][key].getAs<bool>();
+			}
+			catch (exception ex) {}
+
+			OutputGP4PPDebugString(logPrefix + label + " : " + string(enabled ? "Enabled" : "Disabled"));
+
+			if (!enabled)
+			{
+				return;
+			}
+
+			try
+			{
+				blinking = ini[section][key + "Blinking"].getAs<bool>();
+			}
+			catch (exception ex) {}
+
+			OutputGP4PPDebugString(logPrefix + label + " Blinking : " + string(blinking ? "Enabled" : "Disabled"));
+
+			if (blinking)
+			{
+				try
+				{
+					periodMs = ini[section][key + "Period"].getAs<int>();
+				}
+				catch (exception ex) {}
+
+				OutputGP4PPDebugString(logPrefix + label + " Period : " + to_string(periodMs) + " ms");
+			}
+		};
+
+		readWarningState("Slow", "Slow", lightSet.slow, lightSet.slowBlinking, lightSet.slowPeriodMs);
+
+		if (lightSet.slow)
+		{
+			try
+			{
+				int read = ini[section]["SlowSpeed"].getAs<int>();
+
+				if (read > 0)
+				{
+					lightSet.slowSpeedKmh = read;
+				}
+			}
+			catch (exception ex) {}
+
+			OutputGP4PPDebugString(logPrefix + "Slow Speed : " + to_string(lightSet.slowSpeedKmh) + " km/h");
+		}
+
+		lightSet.slowSpeed = static_cast<int32_t>(lightSet.slowSpeedKmh / 1.09728 * ONE_FOOT_PER_SECOND);
+
+		readWarningState("GridNeutral", "Grid Neutral", lightSet.gridNeutral, lightSet.gridNeutralBlinking, lightSet.gridNeutralPeriodMs);
+
 		// Lamp object: empty = GP4's for the main set, none (glare only) for a named set
 		if (ini.hasKey(section, "LampObject") && ini.get(section, "LampObject").length() > 0)
 		{
@@ -1189,6 +1281,8 @@ namespace RearLight
 		readMultiplier("BrakeIntensity", lightSet.intensity[BRAKE]);
 		readMultiplier("PitLimiterIntensity", lightSet.intensity[PIT_LIMITER]);
 		readMultiplier("ChargeERSIntensity", lightSet.intensity[CHARGE_ERS]);
+		readMultiplier("SlowIntensity", lightSet.intensity[SLOW]);
+		readMultiplier("GridNeutralIntensity", lightSet.intensity[GRID_NEUTRAL]);
 		readMultiplier("RunningLightIntensity", lightSet.intensity[RUNNING]);
 
 		// Glare positions for every car, then the per-car file with each car's own

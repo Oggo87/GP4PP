@@ -6,6 +6,10 @@ This section contains settings to control the behaviour of the rear light(s). Al
 * [Brake](#Brake)
 * [Pit Limiter](#Pit-Limiter)
 * [Charge ERS](#Charge-ERS)
+* [Slow](#Slow)
+* [Grid Neutral](#Grid-Neutral)
+
+When more than one state is on, the light follows the first of them in this order: Slow, Grid Neutral, Brake, Pit Limiter, Charge ERS, Wet Weather.
 
 The [Running Light](#Running-Light) keeps the rear light on at a lower intensity when none of these states is on. The [Intensity](#Intensity) settings control how bright the rear light and its glare are for each state, and the [Glare](#Glare) settings control the glow drawn around the rear light while it is on.
 
@@ -134,9 +138,54 @@ ChargeERSBlinking = true
 ChargeERSPeriod = 500
 ```
 
+## Slow
+
+These settings control the rear light while the car is slow on track: below `SlowSpeed`, forwards or in reverse, for example after a spin or stopped on the track. Cars in the pit lane or in the qualifying garage are not slow, nor are cars at the start of a race, from the start sound until 1.5 seconds after the lights go out.
+
+### Slow
+
+This setting enables the rear light to be turned on or off while the car is slow. The entry can be set to `true` / `false` or `1` / `0`. Default is `false`.
+
+### SlowSpeed
+
+This setting is the speed below which the car is slow, in km/h. Default is `20`. Values of 0 or less are ignored and `20` is used instead.
+
+### SlowBlinking
+
+This setting enables blinking of the rear light while the car is slow. The entry can be set to `true` / `false` or `1` / `0`. Default is `true`.
+
+### SlowPeriod
+
+This setting controls the blinking period of the rear light while the car is slow. The entry is specified in milliseconds. Default is `250`.
+
+## Grid Neutral
+
+These settings control the rear light while the car is in neutral on the grid at the start of a race, as the warning lights introduced in 2026: from the moment the car's engine starts (GP4 starts each car's engine at its own time after the start sound) until it engages first gear. GP4 keeps the AI cars in gear all along, so for them it is simulated: they engage first gear as the first red light comes on. Human cars engage it when their drivers do, at the latest when the lights go out. Cars starting from the pit lane don't show it.
+
+### GridNeutral
+
+This setting enables the rear light to be turned on or off while the car is in neutral on the grid. The entry can be set to `true` / `false` or `1` / `0`. Default is `false`.
+
+### GridNeutralBlinking
+
+This setting enables blinking of the rear light while the car is in neutral on the grid. The entry can be set to `true` / `false` or `1` / `0`. Default is `true`.
+
+### GridNeutralPeriod
+
+This setting controls the blinking period of the rear light while the car is in neutral on the grid. The entry is specified in milliseconds. Default is `250`.
+
+Example - Rear light blinking while slow on track or in neutral on the grid
+
+```ini
+[RearLight]
+Slow = true
+SlowSpeed = 30
+GridNeutral = true
+```
+
 ## Intensity
 
-### WetWeatherIntensity, BrakeIntensity, PitLimiterIntensity, ChargeERSIntensity
+### WetWeatherIntensity, BrakeIntensity, PitLimiterIntensity, ChargeERSIntensity, SlowIntensity, GridNeutralIntensity
 
 These settings control the intensity of the rear light while it is on for each state, both of the light itself and of its [glare](#Glare): `1.0` (default) is GP4's own intensity, `0.5` is half as strong, `2.0` is twice as strong. Values of 0 or less are ignored and `1.0` is used instead.
 
@@ -186,12 +235,14 @@ Any set makes GP4++ control the rear light, even when the `[RearLight]` settings
 
 Each set's glares have their own colour, size and intensities. Like GP4's own glare, they show only when the car is seen from behind unless [GlareFade](#GlareFade) is `false` for the set, and not once the rear of the car is damaged.
 
-Example - A light on each wing mirror, blinking while braking and in the wet, with an amber glare on each
+Example - A light on each wing mirror, on while braking, blinking in the wet and as a warning while slow on track or in neutral on the grid, with an amber glare on each
 
 ```ini
 [RearLight.Mirror]
 LampObject = mirror_light
 Brake = true
+Slow = true
+GridNeutral = true
 WetWeather = true
 WetWeatherBlinking = true
 WetWeatherPeriod = 125

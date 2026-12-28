@@ -22,6 +22,8 @@ namespace RearLight
 		BRAKE,
 		PIT_LIMITER,
 		CHARGE_ERS,
+		SLOW,			// warnings, as the mirror lights of F1 cars from 2026: a slow car on track, a car in neutral on the grid
+		GRID_NEUTRAL,
 		RUNNING,		// glare only: lit by the running light alone, no other state on or a blink in its off phase
 		NUM_REAR_LIGHT_STATES
 
@@ -82,8 +84,18 @@ namespace RearLight
 		int chargeERSPeriodMs = 500;
 		bool runningLight = false;				// GP4 has none
 
+		// Warning states, none in GP4
+		bool slow = false;
+		int slowSpeedKmh = 20;
+		int32_t slowSpeed = 0;					// resolved: slowSpeedKmh in GP4's speed units
+		bool slowBlinking = true;
+		int slowPeriodMs = 250;
+		bool gridNeutral = false;
+		bool gridNeutralBlinking = true;
+		int gridNeutralPeriodMs = 250;
+
 		// Intensity per state, of the glare (multiplier of GP4's) and of the lamp (the same, up to GP4's full brightness)
-		float intensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
+		float intensity[NUM_REAR_LIGHT_STATES] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.3f };	// per REAR_LIGHT_STATE
 
 		// Lamp: the car models' object lit as the rear light
 		std::string lampObject = GP4_REAR_LIGHT_OBJECT;
@@ -133,7 +145,7 @@ namespace RearLight
 		// describe it; any other setting hooks the light and GP4++ decides it alone
 		bool differsFromGP4() const
 		{
-			return !wetWeather || wetWeatherBlinking || brake || chargeERS || runningLight ||
+			return !wetWeather || wetWeatherBlinking || brake || chargeERS || runningLight || slow || gridNeutral ||
 				!pitLimiter || !pitLimiterBlinking || pitLimiterPeriodMs != GP4_BLINK_PERIOD_MS || !lampIsGP4s() || glareDiffersFromGP4();
 		}
 	};
@@ -286,6 +298,20 @@ namespace RearLight
 												// main set rear_light_on, hidden when another object is the lamp
 		bool lit = false;						// a named set's light is on: its glare passes draw it, and its lamp is hidden again as the body is drawn when not
 
+		// A state's light: blinking with its period, or steady on
+		void steadyOrBlinking(bool blinking, int periodMs)
+		{
+			if (blinking)
+			{
+				blinker.enable(periodMs);
+			}
+			else
+			{
+				blinker.disable();
+				lightOn = true;
+			}
+		}
+
 	public:
 
 		RearLight()
@@ -306,41 +332,22 @@ namespace RearLight
 					lightOn = false;
 					break;
 				case WET:
-					if (settings->wetWeatherBlinking)
-					{
-						blinker.enable(settings->wetWeatherPeriodMs);
-					}
-					else
-					{
-						blinker.disable();
-						lightOn = true;
-					}
+					steadyOrBlinking(settings->wetWeatherBlinking, settings->wetWeatherPeriodMs);
 					break;
 				case BRAKE:
-					blinker.disable();
-					lightOn = true;
+					steadyOrBlinking(false, 0);
 					break;
 				case PIT_LIMITER:
-					if (settings->pitLimiterBlinking)
-					{
-						blinker.enable(settings->pitLimiterPeriodMs);
-					}
-					else
-					{
-						blinker.disable();
-						lightOn = true;
-					}
+					steadyOrBlinking(settings->pitLimiterBlinking, settings->pitLimiterPeriodMs);
 					break;
 				case CHARGE_ERS:
-					if (settings->chargeERSBlinking)
-					{
-						blinker.enable(settings->chargeERSPeriodMs);
-					}
-					else
-					{
-						blinker.disable();
-						lightOn = true;
-					}
+					steadyOrBlinking(settings->chargeERSBlinking, settings->chargeERSPeriodMs);
+					break;
+				case SLOW:
+					steadyOrBlinking(settings->slowBlinking, settings->slowPeriodMs);
+					break;
+				case GRID_NEUTRAL:
+					steadyOrBlinking(settings->gridNeutralBlinking, settings->gridNeutralPeriodMs);
 					break;
 				}
 			}
