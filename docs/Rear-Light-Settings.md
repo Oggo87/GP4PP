@@ -6,6 +6,10 @@ This section contains settings to control the behaviour of the rear light(s). Al
 * [Brake](#Brake)
 * [Pit Limiter](#Pit-Limiter)
 * [Charge ERS](#Charge-ERS)
+* [Slow](#Slow)
+* [Grid Neutral](#Grid-Neutral)
+
+When more than one state is on, the light follows the first of them in this order: Slow, Grid Neutral, Brake, Pit Limiter, Charge ERS, Wet Weather.
 
 The [Running Light](#Running-Light) keeps the rear light on at a lower intensity when none of these states is on. The [Intensity](#Intensity) settings control how bright the rear light and its glare are for each state, and the [Glare](#Glare) settings control the glow drawn around the rear light while it is on.
 
@@ -134,9 +138,54 @@ ChargeERSBlinking = true
 ChargeERSPeriod = 500
 ```
 
+## Slow
+
+These settings control the rear light while the car is slow on track: below `SlowSpeed`, forwards or in reverse, for example after a spin or stopped on the track. Cars in the pit lane or in the qualifying garage are not slow, nor are cars at the start of a race, from the start sound until 1.5 seconds after the lights go out.
+
+### Slow
+
+This setting enables the rear light to be turned on or off while the car is slow. The entry can be set to `true` / `false` or `1` / `0`. Default is `false`.
+
+### SlowSpeed
+
+This setting is the speed below which the car is slow, in km/h. Default is `20`. Values of 0 or less are ignored and `20` is used instead.
+
+### SlowBlinking
+
+This setting enables blinking of the rear light while the car is slow. The entry can be set to `true` / `false` or `1` / `0`. Default is `true`.
+
+### SlowPeriod
+
+This setting controls the blinking period of the rear light while the car is slow. The entry is specified in milliseconds. Default is `250`.
+
+## Grid Neutral
+
+These settings control the rear light while the car is in neutral on the grid at the start of a race, as the warning lights introduced in 2026: from the moment the car's engine starts (GP4 starts each car's engine at its own time after the start sound) until it engages first gear. GP4 keeps the AI cars in gear all along, so for them it is simulated: they engage first gear as the first red light comes on. Human cars engage it when their drivers do, at the latest when the lights go out. Cars starting from the pit lane don't show it.
+
+### GridNeutral
+
+This setting enables the rear light to be turned on or off while the car is in neutral on the grid. The entry can be set to `true` / `false` or `1` / `0`. Default is `false`.
+
+### GridNeutralBlinking
+
+This setting enables blinking of the rear light while the car is in neutral on the grid. The entry can be set to `true` / `false` or `1` / `0`. Default is `true`.
+
+### GridNeutralPeriod
+
+This setting controls the blinking period of the rear light while the car is in neutral on the grid. The entry is specified in milliseconds. Default is `250`.
+
+Example - Rear light blinking while slow on track or in neutral on the grid
+
+```ini
+[RearLight]
+Slow = true
+SlowSpeed = 30
+GridNeutral = true
+```
+
 ## Intensity
 
-### WetWeatherIntensity, BrakeIntensity, PitLimiterIntensity, ChargeERSIntensity
+### WetWeatherIntensity, BrakeIntensity, PitLimiterIntensity, ChargeERSIntensity, SlowIntensity, GridNeutralIntensity
 
 These settings control the intensity of the rear light while it is on for each state, both of the light itself and of its [glare](#Glare): `1.0` (default) is GP4's own intensity, `0.5` is half as strong, `2.0` is twice as strong. Values of 0 or less are ignored and `1.0` is used instead.
 
@@ -152,6 +201,58 @@ WetWeatherIntensity = 0.5
 BrakeIntensity = 2.0
 ```
 
+## Lamp Object
+
+### LampObject
+
+This setting is the name of the object of the car model that is lit as the rear light. When it is empty or `rear_light_on` (default), GP4's own `rear_light_on` object is used. With any other name, that object is shown, hidden, dimmed and damaged as GP4 does with `rear_light_on`, and stays bright at night; `rear_light_on` is then hidden, so models that have it don't show it always lit. The name is not case-sensitive.
+
+A car whose model doesn't have the object has no lit rear light, only its glare, and this is noted in the GP4++ log for each such car. [GlareAutoPosition](#GlareAutoPosition) places the glare on the object, so for those cars it falls back to the glare positions.
+
+Example - The car models' `tail_lamp` object as the rear light
+
+```ini
+[RearLight]
+LampObject = tail_lamp
+```
+
+## Light Sets
+
+Besides the rear light, up to 4 more lights can be added to every car, each in its own `[RearLight.<Name>]` section, with `<Name>` any name that says what the light is for, for example `[RearLight.Mirror]`. Each set lights its own object of the car models, see [LampObject](#LampObject), following its own states.
+
+A set takes the same settings as `[RearLight]`, with these differences:
+
+* Every state is off unless enabled in the set's section, including `WetWeather` and `PitLimiter`, so a set does only what its section says
+* `LampObject` has no default: when it is missing or empty, the set has no lamp
+* `Ini` has no default: when it is missing or empty, the set has no per-car settings file
+* A set has glares only where [GlareAutoPosition](#GlareAutoPosition) or [GlarePosition1 .. GlarePosition32](#GlarePosition1--GlarePosition32) place them, for all cars or in its per-car file: there is no glare at GP4's own point, so a set without them has no glare. With `GlareAutoPosition`, the glare is placed on the set's own lamp
+
+Set names are not case-sensitive (`[RearLight.Mirror]` and `[RearLight.mirror]` are the same set) and are shown in lowercase in the GP4++ log. Sets are handled in alphabetical order; sections without a name (`[RearLight.]`) and sets after the 4th are ignored, and noted in the GP4++ log.
+
+A set's lamp is shown with the body of the car and stays bright at night, like the rear light, but it isn't hidden when the rear of the car is damaged. The car's parts can be used as lamps too (for example `upper_rear_wing`): such a lamp goes with its part when the part is lost. Cars whose model doesn't have the set's object are noted in the GP4++ log. Objects that GP4 lights itself can't be used for sets: the rear light's own object (see [LampObject](#LampObject)), the `*_brakeglow` objects and the `z_cockpit_*` objects. They are ignored and noted in the GP4++ log.
+
+Any set makes GP4++ control the rear light, even when the `[RearLight]` settings are the defaults.
+
+Each set's glares have their own colour, size and intensities. Like GP4's own glare, they show only when the car is seen from behind unless [GlareFade](#GlareFade) is `false` for the set, and not once the rear of the car is damaged.
+
+Example - A light on each wing mirror, on while braking, blinking in the wet and as a warning while slow on track or in neutral on the grid, with an amber glare on each
+
+```ini
+[RearLight.Mirror]
+LampObject = mirror_light
+Brake = true
+Slow = true
+GridNeutral = true
+WetWeather = true
+WetWeatherBlinking = true
+WetWeatherPeriod = 125
+GlareColour = 0, 160, 255
+GlareSize = 0.5
+GlareFade = false
+GlarePosition1 = 0.4, 0.3, -0.6
+GlarePosition2 = -0.4, 0.3, -0.6
+```
+
 ## Glare
 
 These settings control the glare, the glow GP4 draws around the rear light while it is on. GP4 makes the glare larger and stronger in fog and fades it with distance; these settings scale GP4's own values. The defaults are GP4's own glare.
@@ -163,6 +264,10 @@ This setting controls the colour of the glare, in `0-255 BGR` format, like the v
 ### GlareSize
 
 This setting multiplies the size of every glare: `1.0` (default) is GP4's own size, `0.5` is half as large, `2.0` is twice as large. Values of 0 or less are ignored and `1.0` is used instead. It can be overridden for each car and each glare, see [Glare Positions](#Glare-Positions).
+
+### GlareFade
+
+GP4 draws the glare only when the car is seen from behind, at full strength straight from behind and fading as the car turns side-on. When this setting is `true` (default), the glare fades as in GP4. When it is `false`, the glare is drawn at full strength from every direction, for lights that face sideways or forwards; parts of the car in front of the glare still hide it. The fade with distance stays.
 
 The glare's intensity for each state is set by the [Intensity](#Intensity) settings.
 
