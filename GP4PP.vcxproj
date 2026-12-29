@@ -159,6 +159,7 @@
       <FileType>Document</FileType>
     </CopyFileToFolders>
     <None Include="docs\Assets-Settings.md" />
+    <None Include="docs\Car-Model-Settings.md" />
     <None Include="docs\CHANGELOG.md" />
     <None Include="docs\D3D-Settings.md" />
     <None Include="docs\General-Settings.md" />
@@ -182,6 +183,7 @@
   <ItemGroup>
     <ClCompile Include="GP4PP.cpp" />
     <ClCompile Include="Patches\Assets.cpp" />
+    <ClCompile Include="Patches\CarModel.cpp" />
     <ClCompile Include="Patches\CockpitVisor.cpp" />
     <ClCompile Include="Patches\D3D.cpp" />
     <ClCompile Include="Patches\General.cpp" />
@@ -190,10 +192,12 @@
     <ClCompile Include="Patches\RearLight.cpp" />
     <ClCompile Include="Patches\SteeringWheels.cpp" />
     <ClCompile Include="Patches\TrackAnimations.cpp" />
+    <ClCompile Include="Utils\CarDraw.cpp" />
     <ClCompile Include="Utils\Tweaker.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Patches\Assets.h" />
+    <ClInclude Include="Patches\CarModel.h" />
     <ClInclude Include="Patches\CockpitVisor.h" />
     <ClInclude Include="Patches\D3D.h" />
     <ClInclude Include="Patches\General.h" />
@@ -203,6 +207,7 @@
     <ClInclude Include="Patches\SteeringWheels.h" />
     <ClInclude Include="Patches\TrackAnimations.h" />
     <ClInclude Include="Utils\BGRA.h" />
+    <ClInclude Include="Utils\CarDraw.h" />
     <ClInclude Include="Utils\CarDynamicData.h" />
     <ClInclude Include="Utils\CarDynamicDataFlags.h" />
     <ClInclude Include="Utils\CGP4Glass.h" />

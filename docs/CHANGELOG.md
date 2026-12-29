@@ -21,6 +21,7 @@
     * Added light sets: up to 4 more lights per car, each in its own `[RearLight.<Name>]` section with its own states, lamp object and glares. See [Rear Light Settings](Rear-Light-Settings.md#Light-Sets) for more details
     * Added option to draw the rear light glare at full strength from every direction, instead of only from behind and fading as the car turns side-on. See [Rear Light Settings](Rear-Light-Settings.md#GlareFade) for more details
     * Added rear light states for slow cars on track and cars in neutral on the grid before the start, for example for mirror warning lights in a light set. See [Rear Light Settings](Rear-Light-Settings.md#Slow) for more details
+    * Added option to hide objects of the car model, such as the driver's body, when the car retires, together with the helmet and arms. See [Car Model Settings](Car-Model-Settings.md#RetiredHiddenObjects) for more details
     * Fixed cars without a `rear_light_on` object losing their whole body whenever their rear light is off (and showing it only while it is on): only the rear light object is now shown or hidden
     * Fixed the rear light glare being drawn with or without fog depending on what was drawn before it, so spray greyed distant glares on some frames and not others: it is now always drawn without fog, in wet track reflections too
     * Added options to set the rear light glare colour and size, and the intensity of the rear light and its glare for each rear light state. See [Rear Light Settings](Rear-Light-Settings.md#Intensity) for more details

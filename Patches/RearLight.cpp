@@ -9,6 +9,7 @@
 #include "../Utils/BGRA.h"
 #include "../Utils/Tweaker.h"
 #include "../Utils/GP4Session.h"
+#include "../Utils/CarDraw.h"
 #include "../GP4MemLib/GP4MemLib.h"
 #include<algorithm>
 #include<vector>
@@ -546,21 +547,11 @@ namespace RearLight
 		__asm ret
 	}
 
-	void __cdecl hideSetLampsAtDraw(BYTE* carObject, BYTE* mesh, int lod);
-
 	// Missing rear light fix: GP4 shows / hides the car's rear_light_on without checking it was found, and an index of -1
 	// shows / hides every object of the body LOD with the light. A car without the object keeps its body. EBP = the car,
-	// EAX = the lamp on, EDI = the body mesh container, EBX = the LOD; GP4 Tweaker's RearLightBrake handler also comes back here.
-	// Named sets' lamps that are off are hidden first, on every car
+	// EAX = the lamp on; GP4 Tweaker's RearLightBrake handler also comes back here
 	__declspec(naked) void rearLightObjectDrawnFunction()
 	{
-		__asm pushad
-		__asm push ebx
-		__asm push dword ptr [edi + ebx * 4 + 4]
-		__asm push ebp
-		__asm call hideSetLampsAtDraw
-		__asm add esp, 12
-		__asm popad
 		__asm mov ecx, [ebp + 0x49a8]
 		__asm cmp ecx, -1
 		__asm je skip
@@ -940,12 +931,12 @@ namespace RearLight
 		return on;	// the main set's: GP4's rearLightOn_0x49d0, its lamp and glare
 	}
 
-	// Named sets' lamps that are off, hidden again as the car's body LOD is drawn: GP4's Draw? shows the car parts' objects
-	// (wings, fins, sidepods, ...) after the race update, so a part used as a lamp would always show. Hiding only, so a lamp
-	// on a part still goes with its part
-	void __cdecl hideSetLampsAtDraw(BYTE* carObject, BYTE* mesh, int lod)
+	// Named sets' lamps that are off, hidden again as the car's body LOD is drawn (CarDraw): GP4's Draw? shows the car parts'
+	// objects (wings, fins, sidepods, ...) after the race update, so a part used as a lamp would always show. Hiding only, so a
+	// lamp on a part still goes with its part
+	void __cdecl hideSetLampsAtDraw(BYTE* carObject, BYTE* mesh, int lod, int part)
 	{
-		if (mesh == NULL || lod < 0 || lod >= REAR_LIGHT_LODS)
+		if (part != 0 || lod < 0 || lod >= REAR_LIGHT_LODS)
 		{
 			return;
 		}
@@ -1470,6 +1461,8 @@ namespace RearLight
 
 			// Without the material the lamps are still shown and hidden, lit by the scene as modelled
 			OutputGP4PPDebugString("Rear Light Set Lamps : " + string(materialCode ? "Applied" : "Not applied (no glow)"));
+
+			CarDraw::addPartCallback(hideSetLampsAtDraw);
 		}
 
 		OutputGP4PPDebugString("Rear Light patch : " + string(rearLightCall ? "Applied" : "Not applied"));

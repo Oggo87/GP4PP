@@ -55,6 +55,9 @@
     <None Include="docs\Rear-Light-Settings.md">
       <Filter>Docs</Filter>
     </None>
+    <None Include="docs\Car-Model-Settings.md">
+      <Filter>Docs</Filter>
+    </None>
     <None Include="docs\Tweaker-Settings.md">
       <Filter>Docs</Filter>
     </None>
@@ -86,6 +89,12 @@
     </ClCompile>
     <ClCompile Include="Patches\RearLight.cpp">
       <Filter>Patches\Source</Filter>
+    </ClCompile>
+    <ClCompile Include="Patches\CarModel.cpp">
+      <Filter>Patches\Source</Filter>
+    </ClCompile>
+    <ClCompile Include="Utils\CarDraw.cpp">
+      <Filter>Utils</Filter>
     </ClCompile>
     <ClCompile Include="Utils\Tweaker.cpp">
       <Filter>Utils</Filter>
@@ -134,6 +143,9 @@
     <ClInclude Include="Utils\GP4Session.h">
       <Filter>Utils</Filter>
     </ClInclude>
+    <ClInclude Include="Utils\CarDraw.h">
+      <Filter>Utils</Filter>
+    </ClInclude>
     <ClInclude Include="Utils\GP4Textures.h">
       <Filter>Utils</Filter>
     </ClInclude>
@@ -147,6 +159,9 @@
       <Filter>Patches\Header</Filter>
     </ClInclude>
     <ClInclude Include="Patches\RearLight.h">
+      <Filter>Patches\Header</Filter>
+    </ClInclude>
+    <ClInclude Include="Patches\CarModel.h">
       <Filter>Patches\Header</Filter>
     </ClInclude>
     <ClInclude Include="Utils\CarDynamicData.h">

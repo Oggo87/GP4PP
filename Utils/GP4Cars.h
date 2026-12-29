@@ -30,4 +30,18 @@ namespace GP4PP
 
 		return (count > 0 && count % 2 == 0) ? count : 0;
 	}
+
+	// A CGP4Car's index in arr_Cars (GP4's car order), -1 when it isn't one of the first numCars
+	inline int carIndex(const BYTE* carObject, int numCars)
+	{
+		for (int car = 0; car < numCars; car++)
+		{
+			if (GP4MemLib::MemUtils::addressToValue<BYTE*>(ARR_CARS + car * sizeof(DWORD)) == carObject)
+			{
+				return car;
+			}
+		}
+
+		return -1;
+	}
 }

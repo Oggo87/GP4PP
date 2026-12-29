@@ -7,6 +7,8 @@
 #include "Patches/RearLight.h"
 #include "Patches/SteeringWheels.h"
 #include "Patches/TrackAnimations.h"
+#include "Patches/CarModel.h"
+#include "Utils/CarDraw.h"
 #include "Utils/Tweaker.h"
 #include "Utils/Helpers.h"
 #include "IniLib/IniLib.h"
@@ -71,6 +73,9 @@ DWORD WINAPI MainThread(LPVOID param)
 		// Load Steering Wheels Settings
 		SteeringWheels::LoadSettings(iniSettings, basePath);
 
+		// Load Car Model Settings
+		CarModel::LoadSettings(iniSettings);
+
 		//Initialize Tweaker Hook
 		Tweaker::Hook(iniSettings);
 
@@ -108,6 +113,12 @@ DWORD WINAPI MainThread(LPVOID param)
 
 	//Apply Track Animations patches
 	TrackAnimations::ApplyPatches();
+
+	//Apply Car Model patches
+	CarModel::ApplyPatches();
+
+	//Apply the car draw hook, after every patch that uses it
+	CarDraw::ApplyPatches();
 
 	return 0;
 }

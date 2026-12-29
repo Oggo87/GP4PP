@@ -30,6 +30,7 @@ namespace GP4PP
 
 	// CGP4CarRelatedMeshContainer: a car mesh with its LODs
 	const DWORD MESH_CONTAINER_LODS = 0x4;			// cgp4meshLodsArray_0x4, CGP4Mesh*[5]
+	const int MESH_CONTAINER_NUM_LODS = 5;
 
 	// CGP4MeshFVFBlock: the mesh's render blocks, each with attribute blocks drawing one object with up to 8 texture slots
 	const DWORD FVF_BLOCK_SIZE = 0x1cc;
