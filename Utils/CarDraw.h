@@ -13,6 +13,9 @@ namespace CarDraw
 	// From the patches' ApplyPatches
 	void addPartCallback(PartCallback callback);
 
+	// Whether GP4's code at the hook is as expected, for patches that rely on their callback running
+	bool available();
+
 	// After every patch's ApplyPatches: hooks GP4 only when a callback was added
 	void ApplyPatches();
 }

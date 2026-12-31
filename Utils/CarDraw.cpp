@@ -57,6 +57,11 @@ namespace CarDraw
 		__asm jmp partSetupEndJumpBack
 	}
 
+	bool available()
+	{
+		return MemUtils::bytesMatch(partSetupEndAddress, partSetupEndBytes);
+	}
+
 	void ApplyPatches()
 	{
 		if (callbacks.empty())
@@ -64,7 +69,7 @@ namespace CarDraw
 			return;
 		}
 
-		bool partSetupCode = MemUtils::bytesMatch(partSetupEndAddress, partSetupEndBytes);
+		bool partSetupCode = available();
 
 		if (partSetupCode)
 		{
