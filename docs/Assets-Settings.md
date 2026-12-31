@@ -93,7 +93,7 @@ Available for all assets, this setting allows to specify a custom file name patt
 * `{driverindex}` - Available for collision mesh and all textures, available for meshes only when [`IndividualMeshes`](#Individual-Meshes) is enabled for the corresponding mesh. Indexed 1 through 22.
 * `{lod}` - Available for for meshes only, follows the corresponding entry in the [LOD Table](#LOD-Table)
 
-Please note that collision mesh and texture entries need to have the extension explicitly written as either `.tex` or `.tga` for textures and `.ct` for collision mesh
+> **Note:** Collision mesh and texture entries need their extension written out: `.tex` or `.tga` for textures, `.ct` for the collision mesh.
 
 Example - Per-Team Helmet mesh and Per-Track Helmet Textures
 
@@ -114,7 +114,7 @@ cars\driver1_track_15_1.tex
 cars\driver1_track_15_2.tex
 ```
 
-Subolders can be included as part of the `FileName` entry. Please note that the directory separator character has to be escaped and written as `\\`.
+> **Note:** Subfolders can be part of the `FileName` entry, with the directory separator escaped as `\\`.
 
 Example - Per-Track generic Helmet mesh
 

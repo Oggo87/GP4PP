@@ -20,7 +20,7 @@ This setting allows to enable loading high resolution pitcrew meshes, overcoming
 
 This setting allows to enable per-driver textures (***for engineers only***).  The entry can be set to `true` / `false` or `1` / `0`.
 
-When enabled, the `animsetup.set` and `animsetupmonaco.set` files located in the `qualifying` folder of `anim.wad`, need to be modified to include 23 entries for the textures, one per driver, instead of the original one per team, plus the Marshall texture. If the file has fewer entries, GP4's per-team textures are used.
+> **Note:** When enabled, the `animsetup.set` and `animsetupmonaco.set` files located in the `qualifying` folder of `anim.wad` need to be modified to include 23 entries for the textures, one per driver, instead of the original one per team, plus the Marshall texture. If the file has fewer entries, GP4's per-team textures are used.
 
 The entries follow GP4's pitcrew slots: one per car (22) in the `qualifying` folder, one per team (11) in the `race` folder, independently of the number of cars.
 
@@ -86,7 +86,7 @@ skins\Marshall.tga
 
 This setting allow to enable loading per-team pitcrew meshes. The entry can be set to `true` / `false` or `1` / `0`.
 
-When enabled, all `animsetup.set` and `animsetupmonaco.set` files, located in both the `qualifying` and `race` folders of `anim.wad`, need to be modified to include 12 entries for the meshes, one per team, instead of the original single entry for all teams, plus the Marshall mesh. If the files have fewer entries, GP4's own meshes are used for the teams and the Marshall that are missing.
+> **Note:** When enabled, all `animsetup.set` and `animsetupmonaco.set` files, located in both the `qualifying` and `race` folders of `anim.wad`, need to be modified to include 12 entries for the meshes, one per team, instead of the original single entry for all teams, plus the Marshall mesh. If the files have fewer entries, GP4's own meshes are used for the teams and the Marshall that are missing.
 
 The entries follow GP4's pitcrew slots: one per car (22) in the `qualifying` folder, one per team (11) in the `race` folder, independently of the number of cars.
 

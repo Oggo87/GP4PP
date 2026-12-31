@@ -30,7 +30,9 @@ This utility setting disables the built-in check for an optical drive in GP4, al
 
 ## Fix 3D Wheels
 
-These two utility settings fix the reversed tyre tread bug that occurs when using 3D rims in GP4. When enabled, the tyre treads will display correctly when `Rotate wheels via textures v2` is disabled in `f1graphics.cfg`. `Fix3DWheels` affects the external view, while `Fix3DWheelsCockpitView` affects the cockpit view. They can be enabled independently, allowing for different behaviour in the two views if desired.
+These two utility settings fix the reversed tyre tread bug that occurs when using 3D rims in GP4. `Fix3DWheels` affects the external view, while `Fix3DWheelsCockpitView` affects the cockpit view. They can be enabled independently, allowing for different behaviour in the two views if desired.
+
+> **Note:** These settings only take effect when `Rotate wheels via textures v2` is disabled in `f1graphics.cfg`.
 
 Example - Fix 3D Wheels enabled for external view only
 
@@ -101,7 +103,7 @@ FixVisorShader = true
 
 ## Steering Wheel Advanced Car Shader
 
-The `StWheelAdvancedCarShader` setting was superseded in 2.3.2 by [AdvancedCarShader](Steering-Wheels-Settings.md#AdvancedCarShader) in `[CockpitSteeringWheels]`, which keeps the lit objects on GP4's cockpit shader and lets track shadows darken the steering wheel. The old setting is ignored.
+> **Note:** The `StWheelAdvancedCarShader` setting was superseded in 2.3.2 by [AdvancedCarShader](Steering-Wheels-Settings.md#AdvancedCarShader) in `[CockpitSteeringWheels]`, which keeps the lit objects on GP4's cockpit shader and lets track shadows darken the steering wheel. The old setting is ignored.
 
 ## Show Opponents Fuel Laps
 

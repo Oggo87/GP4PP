@@ -360,7 +360,7 @@ Whether a steering wheel or dash is per team or per car only depends on the vari
 
 `{driver}` (the driver number) is not available: the cockpit steering wheels and dashes are loaded before GP4 creates the cars, when the driver numbers are not known yet.
 
-Subfolders can be included as part of the file name. Please note that the directory separator character has to be escaped and written as `\\`.
+> **Note:** Subfolders can be part of the file name, with the directory separator escaped as `\\`.
 
 Example - Per-car steering wheels in a `stwheels` folder, one subfolder per car
 

@@ -209,6 +209,8 @@ This setting is the name of the object of the car model that is lit as the rear 
 
 A car whose model doesn't have the object has no lit rear light, only its glare, and this is noted in the GP4++ log for each such car. [GlareAutoPosition](#GlareAutoPosition) places the glare on the object, so for those cars it falls back to the glare positions.
 
+> **Note:** GP4 draws a lit lamp only where its textures' alpha is at least 128 (half opaque): parts of the object whose texture has a lower alpha disappear while the lamp is lit, and only the rest of the object lights. This also applies to GP4's own `rear_light_on`. To light the whole object, give its textures an alpha of at least 128 wherever the lamp should show.
+
 Example - The car models' `tail_lamp` object as the rear light
 
 ```ini
@@ -355,4 +357,4 @@ GP4 Tweaker's rear light tweaks change the same parts of GP4 as these settings, 
 * When GP4++ controls the rear light (any setting differs from the defaults), GP4 Tweaker's braking light (`RearLightBrake`, and the braking part of `AmbientPos`) is removed, from the rear light and from its glare. The rear light and its glare follow the [Brake](#Brake) settings instead.
 * When any [Glare](#Glare), [Glare Positions](#Glare-Positions) or [Intensity](#Intensity) setting is used, GP4 Tweaker's ambient lights (`AmbientPos`: positions, number of lights, transparency and size from its `rearlight.ini`) are removed. [Glare Positions](#Glare-Positions) set the glares instead, the [Intensity](#Intensity) settings their transparency.
 
-With the default settings, GP4 Tweaker's rear light tweaks work as they do without GP4++. [OverrideBrakeLight](Tweaker-Settings.md#Override-Brake-Light) is only needed in that case.
+> **Note:** With the default settings, GP4 Tweaker's rear light tweaks work as they do without GP4++. [OverrideBrakeLight](Tweaker-Settings.md#Override-Brake-Light) is only needed in that case.
